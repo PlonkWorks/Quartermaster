@@ -39,7 +39,11 @@ From a source checkout, generate the read-only plan:
 python3 tools/pi_aio_setup.py --display st7735-128
 ```
 
-Use `st7789-240` for the 1.3-inch display. Optional inputs inspect existing files or copies:
+Use `st7789-240` for the 1.3-inch display.
+
+The Pi package also installs this planner at `/usr/lib/quartermaster/app/tools/pi_aio_setup.py` and this guide at `/usr/share/doc/quartermaster-pi/pi5-aio-hat.md`. It installs no selected AIO configuration and changes no boot routing.
+
+Optional inputs inspect existing files or copies:
 
 ```sh
 python3 tools/pi_aio_setup.py --display st7735-128 \
@@ -66,7 +70,7 @@ dtparam=uart0=on
 [all]
 ```
 
-Merge these into the actual active configuration after reviewing existing declarations. Do not append conflicting chip-select, display, PPS, GPIO or UART overlays. `spi0-1cs` releases the second SPI0 chip select; `spi1-1cs` enables the AIO radio bus. The [Raspberry Pi overlay reference](https://github.com/raspberrypi/firmware/blob/master/boot/overlays/README) documents these overlays and their pin parameters. The profile refuses to start if `/dev/spidev0.1` is still present.
+Merge these into the actual active configuration after reviewing existing declarations. Do not append conflicting chip-select, display, PPS, GPIO or UART overlays. Both SPI buses must use one chip select: `spi0-1cs` releases BCM7, and `spi1-1cs` keeps BCM17/16 free for the controls. The [Raspberry Pi overlay reference](https://github.com/raspberrypi/firmware/blob/master/boot/overlays/README) documents these overlays and their pin parameters. The profile refuses to start if `/dev/spidev0.1`, `/dev/spidev1.1` or `/dev/spidev1.2` is still present.
 
 Remove a `console=serial0,...` or `console=ttyAMA0,...` token from the GPS UART's kernel command line only after confirming the actual UART routing. Preserve all other tokens and the single-line format. Do not disable the internal Wi-Fi or Bluetooth interfaces as part of this setup.
 
@@ -81,6 +85,8 @@ USBAUTO="false"
 ```
 
 Check how the installed gpsd unit consumes its defaults before restarting it. Merge deliberately if another receiver is already configured. Do not leave Minicom, another gpsd instance, serial getty or meshtasticd reading the same UART. Confirm a fresh fix in Hardware and coordinates in a saved recording; detecting the serial device alone is insufficient.
+
+Quartermaster's GPS source can be `Auto` or `gpsd` for this service. A source pinned to a different USB port will keep that saved choice; select `gpsd` deliberately when moving to the AIO receiver. The AIO profile does not rewrite the GPS source or any saved monitor/radio choices.
 
 RTL-SDR needs its own Pi USB host connection through **J2 or J6, never both**. The 40-pin header does not carry SDR USB data. Quartermaster uses the existing RTL-SDR aircraft path. Verify enumeration, permissions and decoder ownership; do not run `rtl_test` while the aircraft decoder owns the receiver. A DVB driver or an unrelated decoder may already own it. Keep bias tee off unless the SDR antenna system specifically requires and accepts DC power.
 
@@ -103,6 +109,8 @@ The initial `/etc/quartermaster/pi-aio.json` template is deliberately inactive:
 ```
 
 The two true/false fields must be changed to `true` only after the isolated wiring and switch positions are physically verified, and before launching Quartermaster on that wiring. The profile must be selected together with the matching DIY display. An invalid selected configuration stops initialization instead of falling back to stock GPIO pins. An absent or unselected profile preserves ordinary DIY behavior. CardputerZero does not select this profile.
+
+Once the valid DIY profile is selected, **Settings → Pi AIO status** shows GPS, SDR inventory and receive-only LoRa status, including LoRa packet counts during a recording. The existing **LoRa mesh** setting becomes available on this profile. Wardrive uses the existing mesh recording path. A listed receiver is not evidence of packets received; check its contribution in the recording as well. The AIO entry is hidden on ordinary DIY and CardputerZero configurations.
 
 Do not simply disable this file while leaving the isolated display and AIO attached: the ordinary display driver would use the stock pin map again. For rollback, first stop and save, close the app, shut down and remove power, restore the original hardware arrangement without the AIO, then restore the backed-up boot/display/profile configuration before starting the ordinary display path.
 

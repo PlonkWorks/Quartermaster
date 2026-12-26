@@ -127,7 +127,7 @@ def plan(display, *, model=None, boot_config=None, cmdline=None, gpsd=None):
             "Physically isolate and remap the Waveshare display according to isolated-waveshare-v1; a normal stacked header is incompatible.",
             "Verify SW1 positions 2, 4, 5 and 6 are OFF on the actual AIO board.",
             "Confirm the running Pi 5 kernel, device tree and RP1 GPIO library support; the current image manifest does not establish Pi 5 acceptance.",
-            "Confirm SPI0 CE1 is released, SPI1.0 is present, and UART0 maps to GPIO14/15.",
+            "Confirm both SPI buses use one chip select: SPI0 CE1 and SPI1 CE1/CE2 are released, SPI1.0 is present, and UART0 maps to GPIO14/15.",
             "Give gpsd sole ownership of /dev/ttyAMA0; do not run a serial terminal or meshtasticd on it concurrently.",
             "Connect RTL-SDR to a Pi USB host through J2 OR J6, never both; leave bias tee off unless the antenna explicitly requires it.",
             "Check the board revision against the documented 1.8 V TCXO configuration; explicit null keeps native LoRa disabled.",

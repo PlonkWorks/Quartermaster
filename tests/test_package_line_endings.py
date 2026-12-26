@@ -38,6 +38,7 @@ def crlf_checkout(tmp_path, monkeypatch):
     support.mkdir()
     for name in ("scout_gpio_setup.py", "scout_gpio_trial.py", "scout_companion_setup.py", "scout_companion_migrate.py"):
         (support / name).write_bytes(b'"""Package fixture."""\r\n')
+    (support / "pi_aio_setup.py").write_bytes(b'"""AIO setup fixture."""\r\n')
     (support / "scout_gpio_trial").mkdir()
     (support / "scout_gpio_trial/scout-header-reserve.dtbo").write_bytes(BINARY)
     (support / "scout_gpio_trial/manifest.json").write_bytes(b'{}\r\n')
@@ -45,6 +46,7 @@ def crlf_checkout(tmp_path, monkeypatch):
     pictures.mkdir(parents=True)
     (pictures.parent / "waveshare-preview.png").write_bytes(BINARY)
     (source / "docs/diy.md").write_bytes(b"DIY guide\r\n")
+    (source / "docs/pi5-aio-hat.md").write_bytes(b"Pi AIO guide\r\n")
     (source / "docs/Scout-Companion.md").write_bytes(b"Companion guide\r\n")
     (source / "docs/Scout-Companion-Migration.md").write_bytes(b"Migration guide\r\n")
     monkeypatch.setattr(build_deb, "HERE", source)
@@ -60,7 +62,9 @@ def check_stage(stage, target, source):
                   "usr/lib/systemd/system/quartermaster-radio.socket", "usr/lib/udev/rules.d/70-quartermaster.rules"]
     if pi:
         text_files += ["usr/bin/quartermaster", "etc/quartermaster/display", "DEBIAN/conffiles",
-                       "usr/lib/systemd/system/quartermaster@.service", "usr/share/doc/quartermaster-pi/diy.md"]
+                       "usr/lib/systemd/system/quartermaster@.service", "usr/share/doc/quartermaster-pi/diy.md",
+                       "usr/share/doc/quartermaster-pi/pi5-aio-hat.md",
+                       "usr/lib/quartermaster/app/tools/pi_aio_setup.py"]
         assert (stage / "usr/share/doc/quartermaster-pi/screens/waveshare-preview.png").read_bytes() == BINARY
     else:
         text_files += ["usr/share/APPLaunch/bin/quartermaster", "usr/share/APPLaunch/applications/quartermaster.desktop",
@@ -71,6 +75,9 @@ def check_stage(stage, target, source):
             assert b"\r" not in (app / "tools" / name).read_bytes()
         assert b"\r" not in (stage / "usr/share/doc/quartermaster/Scout-Companion-Migration.md").read_bytes()
         assert (app / "tools/scout_gpio_trial/scout-header-reserve.dtbo").read_bytes() == BINARY
+        assert not (app / "tools/pi_aio_setup.py").exists()
+        assert not (stage / "usr/share/doc/quartermaster/pi5-aio-hat.md").exists()
+    assert not (stage / "etc/quartermaster/pi-aio.json").exists()
     for name in text_files:
         data = (stage / name).read_bytes()
         assert b"\r" not in data, name

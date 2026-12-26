@@ -152,6 +152,7 @@ New to Quartermaster? The [user guide](docs/guide/README.md) explains everything
 - [Languages](docs/guide/languages.md): separate regional packs, English fallback and translation review.
 - [Wi-Fi adapters](docs/guide/wifi-adapters.md) · [Power and USB hubs](docs/guide/power.md) · [Getting the most networks](docs/guide/more-networks.md) · [Deep scan](docs/guide/deep-scan.md)
 - [6 GHz availability on Linux](docs/guide/six-ghz.md): OS country, driver limits, read-only diagnostics and DIY setup.
+- [Pi 5 AIO HAT development profile](docs/pi5-aio-hat.md): DIY-only GPS, RTL-SDR and LoRa integration for both Waveshare sizes; requires an isolated display interposer and physical acceptance.
 - [Drive performance and diagnostics](docs/guide/performance.md): drive measurements, monitor controls and support export.
 - [Channel priority and radio coordination](docs/guide/channel-priority.md): shared assignments, visit modes and coverage limits.
 - [Recording durability and recovery](docs/guide/recording-recovery.md): recording protections, interrupted logs and responsive log details.

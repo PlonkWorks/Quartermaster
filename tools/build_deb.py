@@ -133,6 +133,10 @@ def build(out, target="cardputer"):
         app_dir = pi_layout(stage) if pi else cardputer_layout(stage, manifest)
         shutil.copytree(HERE / "quartermaster", app_dir / "quartermaster",
                         ignore=app_ignore(pi))
+        if pi:
+            support = app_dir / "tools"
+            support.mkdir()
+            copy_linux_text(HERE / "tools/pi_aio_setup.py", support / "pi_aio_setup.py")
         if not pi:
             # Setup is an explicit administrator action; installation never changes boot files.
             support = app_dir / "tools"
@@ -170,6 +174,7 @@ def build(out, target="cardputer"):
         control.mkdir()
         if pi:
             write_linux_text(doc / "diy.md", pi_guide(version))
+            copy_linux_text(HERE / "docs/pi5-aio-hat.md", doc / "pi5-aio-hat.md")
             (doc / "screens").mkdir()
             shutil.copy2(HERE / "docs/screens/waveshare-preview.png", doc / "screens")
             shutil.copytree(HERE / "docs/screens/diy", doc / "screens/diy")

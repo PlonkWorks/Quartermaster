@@ -112,6 +112,8 @@ def test_pi_installer_contains_both_profiles_and_an_unprivileged_launcher(tmp_pa
     depends = subprocess.check_output(["dpkg-deb", "-f", str(deb), "Depends"], text=True).strip().split(", ")
     assert "python3 (>= 3.11)" in depends
     assert "adduser" in depends  # Both packages create the helper's nonlogin identity.
+    assert {"python3-libgpiod", "python3-spidev", "python3-gpiozero",
+            "python3-rpi-lgpio | python3-rpi.gpio"} <= set(depends)
     assert {"firmware-realtek", "firmware-mediatek", "firmware-atheros"} <= set(depends)
     assert "gh0st-wifi" not in meta
     stage = tmp_path / "unpack"
@@ -150,6 +152,15 @@ def test_pi_installer_contains_both_profiles_and_an_unprivileged_launcher(tmp_pa
     assert not (stage / "usr/share/APPLaunch").exists()
     assert (stage / "usr/lib/quartermaster/app/quartermaster/ui/hat_link.py").is_file()
     assert not (stage / "usr/lib/tmpfiles.d/quartermaster.conf").exists()
+    assert (doc / "pi5-aio-hat.md").read_text(encoding="utf-8") == \
+        (build_deb.HERE / "docs/pi5-aio-hat.md").read_text(encoding="utf-8")
+    assert not (stage / "etc/quartermaster/pi-aio.json").exists()
+    planner = stage / "usr/lib/quartermaster/app/tools/pi_aio_setup.py"
+    planned = subprocess.run([sys.executable, "-I", str(planner), "--display", "st7789-240"],
+                             cwd=tmp_path, capture_output=True, text=True, timeout=10, check=True)
+    report = json.loads(planned.stdout)
+    assert report["activation_allowed"] is False
+    assert report["profile_template"]["selected"] is False
 
 
 @pytest.mark.parametrize("ending", ["\n", ""])
