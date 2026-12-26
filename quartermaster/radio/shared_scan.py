@@ -170,6 +170,10 @@ class _Share(selected_scan.Selection):
                 if "scan_selection" not in original:
                     return original
                 raise _Transition("Selected adapter paused after channel sharing stopped")
+            if _fingerprint(adapter) == self.member.fingerprint and controller._ordinary_fallback_locked(adapter):
+                if self.proxy is not None and self.proxy.state not in ("fallback", "restored"):
+                    raise _Transition("Shared scan ownership restoration pending")
+                return _ordinary(adapter)
             if controller.members.get(self.member.identity) is not self.member:
                 raise _Transition("Shared scan ownership restoration pending")
             if _fingerprint(adapter) != self.member.fingerprint or self.closed:
@@ -272,7 +276,7 @@ class Shared:
         self.independent_count_known = True
         self.internal_inventory = ()
         self.retiring, self.quarantined, self.physical_failures = {}, {}, {}
-        self.inventory = {}
+        self.inventory, self.fallback_inventory = {}, {}
         self.suspended_nodes = set()
         self.node_recording_generation = None
         self.ticket_failures = {}
@@ -318,7 +322,7 @@ class Shared:
                 self.guard.sync(selected)
 
     @staticmethod
-    def _eligible(adapters, *, internal=False):
+    def _eligible(adapters, *, internal=False, allow_connected=False):
         found = []
         if len(adapters) > MAX_PARTICIPANTS:
             return found
@@ -338,7 +342,7 @@ class Shared:
                     continue
             elif not isinstance(identity, str) or not selected_scan.IDENTITY.fullmatch(identity) or \
                     sum(a.get("radio_id") == identity for a in adapters) != 1 or \
-                    adapter.get("connected") is True or adapter.get("default_route") is True:
+                    not allow_connected and (adapter.get("connected") is True or adapter.get("default_route") is True):
                 continue
             found.append((fp, adapter))
         return found
@@ -528,7 +532,9 @@ class Shared:
             self._retire_locked("Channel sharing did not complete; restoring ordinary scans")
             return
         missing = [member for member in self.members.values()
-                   if not member.ready or self.phase == "expanding" and not self._fresh(member)]
+                   if not member.ready and (member.current is not None or
+                       not self.held(member.original["interface"])) or
+                       self.phase == "expanding" and not self._fresh(member)]
         missing_nodes = {key for key, frequencies in self.node_expected.items()
                          if not self._node_fresh(rows.get(key, {}), phase="expanded", frequencies=frequencies)}
         for member in missing:
@@ -565,6 +571,18 @@ class Shared:
     def _collides(adapter, member):
         return any(adapter.get(k) and adapter.get(k) == member.original.get(k)
                    for k in ("interface", "phy", "radio_id"))
+
+    def _ordinary_fallback_locked(self, adapter):
+        """An exhausted optional share may resume Auto after all owners leave."""
+        identity = adapter.get("radio_id")
+        candidate = self.fallback_inventory.get(identity)
+        if "scan_selection" in adapter or candidate is None or _fingerprint(adapter) != candidate[0] or \
+                self.physical_failures.get(identity, 0) < MAX_PHYSICAL_FAILURES:
+            return False
+        # Use the current incarnation, not a reused interface or an old scan
+        # plan. A colliding new owner must fence old callbacks too.
+        return not any(self._collides(adapter, member) for member in self.members.values()) and \
+            not any(self._collides(adapter, member) for member, _ in self.retiring.values())
 
     def _restore_retiring(self):
         with self.lock:
@@ -700,9 +718,11 @@ class Shared:
         self._stage_usb_locked()
 
     def _stage_usb_locked(self):
+        if any(not member.ready and member.current is not None for member in self.members.values()):
+            return  # Finish one preparatory sweep before starting another lease.
         for identity in sorted(self.members):
             member = self.members[identity]
-            if not member.ready:
+            if not member.ready and self.held(member.original["interface"]):
                 self._set_current(member, member.fingerprint[5])
                 return
 
@@ -827,8 +847,10 @@ class Shared:
                         self._restart_locked()
                     if self.deadline is not None and self.clock() >= self.deadline:
                         self._timeout_locked(rows)
-                    elif self.phase == "preparing" and all(m.ready for m in self.members.values()):
-                        self._layout_locked()
+                    elif self.phase == "preparing":
+                        self._stage_usb_locked()
+                        if all(m.ready for m in self.members.values()):
+                            self._layout_locked()
                     if self.phase in ("preparing", "expanding"):
                         for key, prior in self.node_prior.items():
                             row = rows.get(key, {})
@@ -1029,6 +1051,7 @@ class Shared:
             if self.closed or self._activity_stopped():
                 return adapters
             eligible = dict((fp[0], (fp, a)) for fp, a in self._eligible(adapters))
+            fallback = dict((fp[0], (fp, a)) for fp, a in self._eligible(adapters, allow_connected=True))
             internal = dict(self._eligible(adapters, internal=True))
             with self.lock:
                 self.internal = internal
@@ -1043,6 +1066,7 @@ class Shared:
                 self.independent_participant_count = sum(a.get("external") is True and a.get("radio_id") not in eligible
                                                          for a in adapters)
                 self.inventory = eligible
+                self.fallback_inventory = fallback
                 # Temporary ineligibility (for example an external connection)
                 # is not an unplug. Keep Power guard's intent for the physical
                 # device even while it is outside the shared scan inventory.
@@ -1070,6 +1094,8 @@ class Shared:
                     elif member is not None:
                         out.append(dict(adapter, scan_plan=member.plan, shared_scan=True,
                                         scan_observer=self._observer(member)))
+                    elif self._ordinary_fallback_locked(adapter):
+                        out.append(_ordinary(adapter))
                     elif any(self._collides(adapter, m) for m, _ in self.retiring.values()) or \
                             fp is not None and (_incarnation(fp) in self.quarantined or
                                 self.physical_failures.get(adapter.get("radio_id"), 0) >= MAX_PHYSICAL_FAILURES):
@@ -1136,6 +1162,8 @@ class Shared:
                             (now if self.recovery_stable_at is None else self.recovery_stable_at) +
                             RECOVERY_STABLE_SECONDS)
                 remaining = min(300., max(0., until - now))
+            ordinary = {identity for identity, (_, adapter) in self.inventory.items()
+                        if self._ordinary_fallback_locked(adapter)}
             return {"policy": "shared", "state": "stopped" if self.closed else self.state,
                     "visit_mode": self.visit_mode, "priority_usb_participant_count": len(priority),
                     "full_usb_participant_count": full_count,
@@ -1146,13 +1174,14 @@ class Shared:
                     "recovery_remaining_seconds": remaining,
                     "topology_epoch": self.topology_epoch,
                     "quarantined_participant_count": min(MAX_PARTICIPANTS, len(self.suspended_nodes) + sum(
-                        _incarnation(fp) in self.quarantined or self.physical_failures.get(k, 0) >= MAX_PHYSICAL_FAILURES
+                        k not in ordinary and (_incarnation(fp) in self.quarantined or
+                            self.physical_failures.get(k, 0) >= MAX_PHYSICAL_FAILURES)
                         for k, (fp, _) in self.inventory.items())),
                     "recovering_participant_count": len(self.retiring),
                     "popular_history_ready": self.popular_history_ready,
                     "popular_channel_count": self.popular_channel_count,
                     "independent_participant_count": min(64, self.independent_participant_count + self.independent_node_count +
-                        len(self.suspended_nodes) + len(self.internal_inventory)),
+                        len(self.suspended_nodes) + len(self.internal_inventory) + len(ordinary)),
                     "independent_count_known": self.independent_count_known,
                     "internal_scan_independent_count": len(self.internal_inventory),
                     "internal_background_uncontrolled": bool(self.internal_inventory),

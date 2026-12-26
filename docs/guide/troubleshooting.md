@@ -56,6 +56,38 @@ For a tri-band adapter missing 6 GHz, check **Settings > Diagnostics > Wi-Fi ava
 
 Deep scan lines (**MON** and **DEEP**) are explained in [Deep scan](deep-scan.md#on-the-hardware-screen).
 
+### Wi-Fi scan busy, rejected or paused
+
+`Device or resource busy (-16)` means a scan request was refused at that moment. It does not by itself
+identify a disconnected USB device or a broken driver. An existing scan, an operating-system connection
+attempt or another radio owner can prevent a new request. A NetworkManager rejection and a kernel USB
+disconnect are separate conditions; record the exact message instead of treating them as the same fault.
+
+Channel sharing needs more driver and ownership support than an ordinary scan. If its bounded retries are
+exhausted, an adapter on **Auto** can resume ordinary scanning only after Quartermaster has released its
+previous scan ownership. Such a radio is reported as independent and may overlap coordinated radios. It
+does not count as confirmed shared-channel coverage. An explicit band selection remains paused when the
+available fallback cannot enforce that selection. Unfinished cleanup also remains paused rather than
+starting another scan over an uncertain owner. This compatibility decision uses capabilities and ownership,
+not an adapter brand or a fixed delay after plugging it in.
+
+At startup, a radio whose automatic-connection protection is not ready does not block a ready radio behind
+it. Quartermaster still prepares one owned radio at a time and rechecks waiting radios as their state changes.
+
+Disabling NetworkManager automatic connections is not the same as releasing management of a device.
+Quartermaster preserves preexisting unmanaged devices and does not change saved connection profiles to
+make a fallback work. Do not disable NetworkManager globally or apply an unmanaged rule to every Wi-Fi
+interface; the internal connection may be needed for internet access. See the
+[automatic-connection behavior](wifi-adapters.md#automatic-connections-during-a-wardrive).
+
+For a report, save the recording first, then export **Settings > Diagnostics** before quitting the app.
+The [support export](performance.md#export-a-support-report) includes the application version, kernel,
+driver, USB product ID and scan measurements without network names, coordinates or credentials. Include
+the adapter's exact model and hardware revision, the operating-system image/version, the visible error,
+and whether it happened at boot, hotplug or after scanning for a while. If a local NetworkManager rule or
+service changed the behavior, include its path and relevant lines after removing secrets; the product's
+advertised speed class alone is not enough to identify its Linux driver.
+
 ### USB power
 
 | Message | Meaning |
