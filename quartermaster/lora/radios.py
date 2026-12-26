@@ -123,7 +123,7 @@ class Lora:
     def label(self):
         if self.kind == "stick":
             return usbstick.label(self.stick or self._last_stick)
-        return "LoRa cap" if self.cardputer else "USB LoRa"
+        return getattr(self.cap, "label", "LoRa cap" if self.cardputer else "USB LoRa")
 
     @property
     def cardputer(self):
@@ -267,7 +267,7 @@ class Lora:
                 self._cap_misses += 1
             if self._cap_misses >= 2:
                 self._cap_turn = False
-        if not self.cardputer and self.usb_supported:
+        if not self.cardputer and self.usb_supported and not getattr(self.cap, "native", False):
             # A USB-only host must never fall back to Cardputer GPIO/SPI, including
             # between an unplug and the listener's next recovery attempt.
             return self._watched(self._radio_class(stick), stick) if self._usable(stick) else _AbsentRadio()
