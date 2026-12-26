@@ -28,6 +28,7 @@ from quartermaster.system.scan_status import FAILURE_PHASES, checked_failure
 FEATURE = "exclusive_scan_v1"
 SELECTED_FEATURE = "selected_scan_v1"
 TUNING_FEATURE = "exclusive_tuning_v1"
+RECOVERY_FEATURE = "exclusive_recovery_v1"
 JOURNAL_KEY = re.compile(r"[0-9a-f]{32}\Z")
 MAX_REPLY = 8 * 1024 * 1024
 MAX_REQUEST = 8192
@@ -44,6 +45,8 @@ def failure_record(exc, phase):
         category = "busy"
     elif getattr(exc, "errno", None) in (105,) or "(-105)" in message or "no buffer space" in message:
         category = "buffers"
+    elif "scan was aborted" in message or "scan aborted" in message:
+        category = "aborted"
     elif isinstance(exc, PermissionError) or "permission denied" in message or "(-1)" in message:
         category = "permission"
     elif "identity" in message or "adapter changed" in message:
@@ -270,6 +273,25 @@ class Lease:
             return {"state": "unsupported"}
         return self.client.request("exclusive_tune", timeout=RPC_TIMEOUT, iface=row["iface"], enabled=enabled)
 
+    def recover_link(self):
+        """Recover only a currently owned, disconnected USB scan interface."""
+        self.phase = "recovery"
+        if self.row is None or self.row.get("session_live") is not True:
+            raise Pending("USB scan recovery ownership unavailable")
+        row = self.row
+        _, _, _, props = self._live(row["iface"], row["identity"])
+        if self.system.phy(row["iface"]) != row["phy"]:
+            raise Pending("USB scan adapter identity changed")
+        if (props["Managed"] or props["State"] != 10 or props["ActiveConnection"] != "/" or
+                self.system.routed(row["iface"])):
+            raise Pending("USB scan recovery ownership changed")
+        if RECOVERY_FEATURE not in (getattr(self.client, "features", None) or ()):
+            return {"state": "unsupported"}
+        result = self.client.request("exclusive_recover", timeout=RPC_TIMEOUT, iface=row["iface"])
+        if not isinstance(result, dict) or result.get("state") != "recovered" or result.get("settled") is not True:
+            raise ValueError("USB scan recovery confirmation unavailable")
+        return {"state": "recovered", "settled": True}
+
     def close(self, recording=False):
         try:
             return self.recover(recording=recording)
@@ -327,6 +349,8 @@ def serve(sock, lease):
                     result = lease.scan(freqs)
                 elif command == "tune" and set(request) == {"cmd", "enabled"} and type(request["enabled"]) is bool:
                     result = {"tuning": lease.tune(request["enabled"])}
+                elif command == "recover_link" and set(request) == {"cmd"}:
+                    result = {"recovery": lease.recover_link()}
                 else:
                     raise ValueError("Invalid USB scan request")
                 _send(sock, result)
@@ -427,6 +451,25 @@ class Proxy:
                 return
             try:
                 self._tune(disable_only=True)
+            except (Pending, Declined) as exc:
+                raise helper_client.HelperError(self.failure_message() if self.last_failure else str(exc)) from None
+
+    def recover_link(self):
+        """Run one helper-guarded recovery; only a later sweep proves scanning."""
+        with self.lock:
+            if self.state != "ready":
+                raise Pending("USB scan recovery ownership unavailable")
+            # A link cycle may discard volatile tuning. Reapply the same saved
+            # intent on the next scan; do not change the user's preference.
+            self.tuning_applied = None
+            self.tuning_status = {}
+            try:
+                result = self._call({"cmd": "recover_link"}).get("recovery")
+                if (not isinstance(result, dict) or result.get("state") not in ("recovered", "unsupported") or
+                        result.get("state") == "recovered" and result.get("settled") is not True):
+                    self.last_failure = {"phase": "recovery", "category": "invalid"}
+                    raise Pending("USB scan recovery confirmation unavailable")
+                return dict(result)
             except (Pending, Declined) as exc:
                 raise helper_client.HelperError(self.failure_message() if self.last_failure else str(exc)) from None
 

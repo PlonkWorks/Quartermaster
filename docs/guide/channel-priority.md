@@ -163,9 +163,41 @@ fresh ordinary native status and a stable receiver inventory. Whole-plan retries
 attempts with 10-, 20- and 40-second backoff; individual radio failure budgets are retained. Invalid plans,
 uncertain cleanup and exhausted budgets remain visible. Stop blocks new recovery work immediately.
 
+### Automatic USB scan recovery
+
+In normal managed scanning, two confirmed scan failures on the same physical USB radio can queue one
+targeted link recovery. Only aborted or timed-out owned scans, or owned scan requests rejected as busy
+or out of buffers, qualify. Stale callbacks, partial cached results, acquisition failures, unplug events
+and pressing Stop do not qualify. This applies to Auto and both popular choices without changing the
+saved channel or band preferences. Monitor and Direct scans keep their existing ownership paths.
+
+Quartermaster first releases the failed scan owner and waits for cleanup. It then acquires a fresh
+exclusive lease for that same disconnected USB radio, drains kernel scan bookkeeping and briefly takes
+only that interface down and back up. The privileged helper checks its identity, USB attachment,
+managed interface type, NetworkManager ownership and absence of an active connection or default route.
+It refuses internal Wi-Fi, connected adapters, replacement devices and concurrent radio operations.
+It does not restart NetworkManager, reload a driver or power-cycle USB ports. GPS and node connections
+are not part of this operation. A durable restoration record covers interruption during the link cycle.
+
+The Hardware status distinguishes **USB scan recovery queued**, **Recovering USB scan** and
+**Checking USB scan recovery**. A successful link cycle alone does not mean scanning recovered. The
+radio must complete a new sweep across its full enabled frequencies before it can rejoin the shared
+plan. Surviving radios expand within their capabilities in the meantime; normal handoffs can briefly
+overlap. Channels that no remaining receiver supports cannot be covered during that absence.
+
+There are at most two recovery attempts per physical radio per recording, with at least 60 seconds
+between attempts. Replugging does not replenish that budget and requires fresh failure evidence.
+An uncertain or failed recovery does not immediately repeat the operation. Unsupported helpers keep
+the existing scan and fallback behavior and report that a helper update is needed. Exhausted recovery
+remains visible; ordinary scans resume only after ownership is safely restored. This is a bounded
+attempt to recover a transient interface stall, not a guarantee against firmware faults, power problems
+or physical USB disconnects. It does not establish the underlying cause of any particular stall.
+
 Diagnostics and saved Performance retain the visit mode, bounded sharing counts, USB revisit/full-share
 role counts, controlled failure cause and recovery progress. Role counts describe confirmed current
 assignments, not RF reception. Reports omit raw hardware identities, frequency lists and failure text.
+USB recovery state, attempt counts, cooldown and fixed failure categories are included without interface
+names or hardware identity fields.
 Saved final status is not a trace of every earlier plan. Historical reports retain their original policy
 meaning and may show the old full-scan partner age or **Share channels** label.
 

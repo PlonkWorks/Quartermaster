@@ -27,6 +27,9 @@ RETRY_SECONDS = 5.0
 RECOVERY_LIMIT = 3
 RECOVERY_STABLE_SECONDS = 5.0
 RECOVERY_BACKOFF = (10.0, 20.0, 40.0)
+STALL_FAILURES = 2
+STALL_RECOVERY_LIMIT = 2
+STALL_RECOVERY_SECONDS = 60.0
 _RETIREMENTS = {
     "Shared channels are no longer enabled; restoring ordinary scans": ("scope-changed", True),
     "Channel sharing did not complete; restoring ordinary scans": ("handoff-timeout", True),
@@ -138,6 +141,19 @@ class _Member:
     pending_request: tuple | None = None
     request_sequence: int = 0
     last_success: float | None = None
+    recovery_required: bool = False
+
+
+@dataclass
+class _Stall:
+    # The budget belongs to the recording's physical identity, not an iface or
+    # lease. Incarnation fences evidence without replenishing that budget.
+    incarnation: tuple
+    failures: int = 0
+    attempts: int = 0
+    last_attempt: float | None = None
+    state: str = "suspected"
+    last_failure: str = ""
 
 
 class _Share(selected_scan.Selection):
@@ -197,6 +213,7 @@ class _Share(selected_scan.Selection):
                 raise _Transition("Waiting for USB automatic connection protection")
             return _ordinary(adapter)
         prepared = super().prepare(dict(adapter, scan_selection=list(self.requested)), halt)
+        controller._recover_link(self.member, halt)
         if controller.tuning_enabled and self.proxy is not None:
             self.proxy.set_tuning(controller.tuning_wanted(self.member))
         if "scan_selection" not in self.member.original:
@@ -221,6 +238,9 @@ class _Share(selected_scan.Selection):
         if isinstance(exc, _Transition):
             return
         with self.controller.lock:
+            failure = managed_scan.checked_failure(getattr(self.proxy, "last_failure", None))
+            if failure.get("phase") == "scan" and failure.get("category") in ("timeout", "busy", "buffers", "aborted"):
+                self.controller._stall_failure_locked(self.member, adapter, failure["category"])
             self.controller._quarantine_locked(self.member)
         self.close()
 
@@ -276,6 +296,7 @@ class Shared:
         self.independent_count_known = True
         self.internal_inventory = ()
         self.retiring, self.quarantined, self.physical_failures = {}, {}, {}
+        self.stalls = {}
         self.inventory, self.fallback_inventory = {}, {}
         self.suspended_nodes = set()
         self.node_recording_generation = None
@@ -559,6 +580,91 @@ class Shared:
         self._remove_locked(member)
         self._request_topology_locked()
 
+    def _stall_failure_locked(self, member, adapter, category):
+        """Count only a current owned request, never acquisition or cleanup."""
+        if self.closed or self.retired or self._activity_stopped() or \
+                self.members.get(member.identity) is not member or \
+                _fingerprint(adapter) != member.fingerprint or adapter.get("scan_policy") != "selected-bands" or \
+                any(type(adapter.get(key)) is not int for key in
+                    ("shared_generation", "shared_revision", "shared_request")) or \
+                adapter.get("scan_result_bands") != member.fingerprint[4]:
+            return
+        request = member.pending_request
+        if request is None or request != (adapter.get("shared_generation"), adapter.get("shared_revision"),
+                adapter.get("shared_request"), adapter.get("shared_request_kind"),
+                _frequencies(adapter.get("scan_freqs")), _frequencies(adapter.get("shared_assigned_freqs"))) or \
+                request[:2] != (self.generation, member.revision):
+            return
+        record = self.stalls.get(member.identity)
+        incarnation = _incarnation(member.fingerprint)
+        if record is None:
+            if len(self.stalls) >= MAX_INCARNATIONS:
+                return
+            record = self.stalls[member.identity] = _Stall(incarnation)
+        elif record.incarnation != incarnation:
+            # No old incarnation's failure may authorize a newly appeared link.
+            record.incarnation, record.failures = incarnation, 0
+        record.failures = min(255, record.failures + 1)
+        record.last_failure = category
+        if record.state == "unsupported":
+            return
+        record.state = ("exhausted" if record.attempts >= STALL_RECOVERY_LIMIT else "queued") \
+            if record.failures >= STALL_FAILURES else "suspected"
+
+    def _stall_pending_locked(self, identity, fingerprint):
+        record = self.stalls.get(identity)
+        return record is not None and record.incarnation == _incarnation(fingerprint) and \
+            record.state == "queued" and record.failures >= STALL_FAILURES and \
+            record.attempts < STALL_RECOVERY_LIMIT
+
+    def _stall_due_locked(self, identity, fingerprint):
+        if not self._stall_pending_locked(identity, fingerprint):
+            return False
+        record = self.stalls[identity]
+        return record.last_attempt is None or self.clock() - record.last_attempt >= STALL_RECOVERY_SECONDS
+
+    def _recover_link(self, member, halt):
+        """Use the freshly acquired existing lease before its first scan."""
+        with self.lock:
+            if not member.recovery_required:
+                return
+            if self.closed or self.retired or self._activity_stopped() or halt.is_set() or member.plan.closed or \
+                    self.members.get(member.identity) is not member:
+                raise _Transition("Wi-Fi scans are stopping")
+            if not self._stall_due_locked(member.identity, member.fingerprint):
+                raise _Transition("Waiting for USB scan recovery")
+            proxy = member.plan.proxy
+            if proxy is None or proxy.state != "ready":
+                raise _Transition("USB scan ownership restoration pending")
+            record = self.stalls[member.identity]
+            # Count before sending: an uncertain reply never replenishes a reset.
+            record.attempts += 1
+            record.last_attempt, record.state = self.clock(), "recovering"
+            member.recovery_required = False
+        try:
+            result = proxy.recover_link()
+            if not isinstance(result, dict) or result.get("state") not in ("recovered", "unsupported"):
+                raise managed_scan.Pending("USB scan recovery confirmation unavailable")
+        except Exception:
+            with self.lock:
+                record.state = "failed"
+            raise
+        with self.lock:
+            # This says only that the link operation completed. The normal
+            # receipt path must verify every enabled frequency before rejoin.
+            record.state = "verifying" if result["state"] == "recovered" else "unsupported"
+
+    def _stall_completed_locked(self, member):
+        record = self.stalls.get(member.identity)
+        if record is None or record.incarnation != _incarnation(member.fingerprint):
+            return
+        record.failures = 0
+        if record.state == "verifying":
+            record.state = "verified"
+            self.physical_failures.pop(member.identity, None)
+        elif record.state not in ("unsupported", "failed", "exhausted"):
+            record.state = "verified" if record.attempts else "clear"
+
     def _remove_locked(self, member):
         if len(self.retiring) >= MAX_RETIRED:
             self._retire_locked("Too many pending radio restorations; restoring ordinary scans")
@@ -609,8 +715,10 @@ class Shared:
                 changed = True
         for identity, (fp, adapter) in sorted(self.inventory.items()):
             incarnation = _incarnation(fp)
+            pending_recovery = self._stall_pending_locked(identity, fp)
             if identity in self.members or self.clock() < self.quarantined.get(incarnation, 0.) or \
-                    self.physical_failures.get(identity, 0) >= MAX_PHYSICAL_FAILURES or \
+                    pending_recovery and not self._stall_due_locked(identity, fp) or \
+                    self.physical_failures.get(identity, 0) >= MAX_PHYSICAL_FAILURES and not pending_recovery or \
                     any(self._collides(adapter, m) for m, _ in self.retiring.values()):
                 continue
             self.quarantined.pop(incarnation, None)
@@ -618,6 +726,7 @@ class Shared:
                 self._retire_locked("Too many scan participants; restoring ordinary scans")
                 break
             member = _Member(identity, fp, _ordinary(adapter))
+            member.recovery_required = pending_recovery
             member.plan = _Share(self, member)
             self.members[identity] = member
             changed = True
@@ -993,15 +1102,19 @@ class Shared:
                         kind not in ("full", "priority") or not actual or not set(actual).issubset(assigned) or \
                         member.plan.proxy is None or member.plan.proxy.state != "ready":
                     return
-                member.pending_request = None
                 if not _finite(duration) or duration < 0:
+                    member.pending_request = None
                     member.receipt = None
                     self._retire_locked("Invalid shared scan receipt; restoring ordinary scans")
                     return
                 if outcome != "completed":
+                    if outcome in ("aborted", "deadline"):
+                        self._stall_failure_locked(member, adapter, "aborted" if outcome == "aborted" else "timeout")
+                    member.pending_request = None
                     member.receipt = None
                     self._quarantine_locked(member)
                     return
+                member.pending_request = None
                 if member.schedule is None or not member.schedule.succeeded(kind, actual):
                     self._retire_locked("Invalid shared scan receipt; restoring ordinary scans")
                     return
@@ -1017,6 +1130,7 @@ class Shared:
                 if actual:
                     member.cost_ms = max(.1, min(60000., duration * 1000 / len(actual)))
                 if not member.ready and actual == member.fingerprint[5]:
+                    self._stall_completed_locked(member)
                     member.ready = True
                     self.deadline = self.clock() + TRANSITION_SECONDS
                     self._stage_usb_locked()
@@ -1067,6 +1181,13 @@ class Shared:
                                                          for a in adapters)
                 self.inventory = eligible
                 self.fallback_inventory = fallback
+                for identity, record in self.stalls.items():
+                    candidate = eligible.get(identity)
+                    if candidate is None or _incarnation(candidate[0]) != record.incarnation:
+                        # Hotplug, identity drift, and connectivity are not scan
+                        # failures and cannot carry a queued reset onto a link.
+                        if record.state in ("queued", "recovering", "verifying", "verified"):
+                            record.state = "interrupted"
                 # Temporary ineligibility (for example an external connection)
                 # is not an unplug. Keep Power guard's intent for the physical
                 # device even while it is outside the shared scan inventory.
@@ -1172,6 +1293,12 @@ class Shared:
                     "reason_code": self.reason_code, "recovery_state": self.recovery_state,
                     "recovery_attempts": self.recovery_attempts, "recovery_max_attempts": RECOVERY_LIMIT,
                     "recovery_remaining_seconds": remaining,
+                    "usb_stall_recovery": [{"interface": self.fallback_inventory[identity][1]["interface"],
+                        "state": record.state, "failure_streak": record.failures, "attempts": record.attempts,
+                        "max_attempts": STALL_RECOVERY_LIMIT, "last_failure": record.last_failure,
+                        "remaining_seconds": max(0., STALL_RECOVERY_SECONDS - (self.clock() - record.last_attempt))
+                            if record.state == "queued" and record.last_attempt is not None else 0.}
+                        for identity, record in self.stalls.items() if identity in self.fallback_inventory],
                     "topology_epoch": self.topology_epoch,
                     "quarantined_participant_count": min(MAX_PARTICIPANTS, len(self.suspended_nodes) + sum(
                         k not in ordinary and (_incarnation(fp) in self.quarantined or
