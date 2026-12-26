@@ -11,7 +11,8 @@ the one that answered last. A cap that misses one answer is opened again first: 
 turn to a stick, and a cap that answers again is found again.
 What the screens say is about the radio that answered last while one listens.
 
-Sticks are used on the CardputerZero only, as the cap is: a DIY Pi has no LoRa settings, screens or mesh files.
+The Cardputer cap, supported USB hosts and an explicitly configured DIY AIO native receiver keep their own
+hardware guards. The AIO receiver does not make ordinary DIY launches probe GPIO or claim Cardputer pins.
 """
 
 import threading
