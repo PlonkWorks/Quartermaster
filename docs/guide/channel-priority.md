@@ -50,6 +50,13 @@ exclusive radio activity. See [independent internal scans](../design/internal-sc
 The allocation depends on available radios, their constraints and current evidence. Bluetooth keeps
 its selected controller.
 
+Once USB sharing has settled, repeated completed full sweeps can show that one assignment takes
+longer than another. Quartermaster can move some work through the same checked handoff when a stable
+timing estimate predicts enough improvement to justify that transition. This is bounded balancing,
+not continuous reshuffling or a change to your selected bands. Startup, recovery and failed scans do
+not provide speed samples for it. It does not change driver dwell time or guarantee more networks.
+See the [scan balancing and journal design](../design/scan-efficiency.md) for the safeguards.
+
 On CardputerZero, a configured Scout Cap scanner can participate through its top connector while its own
 USB socket remains empty. Its saved Wi-Fi bands constrain its share. Its separate GPS connection and
 Bluetooth setting are unchanged. Stock hardware plus Scout can operate without USB Wi-Fi; stock hardware

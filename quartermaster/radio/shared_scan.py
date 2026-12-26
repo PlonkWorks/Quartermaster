@@ -9,6 +9,7 @@ never reserve frequencies or qualify a controlled ownership handoff.
 from dataclasses import dataclass
 import math
 import re
+import statistics
 import threading
 import time
 
@@ -30,6 +31,17 @@ RECOVERY_BACKOFF = (10.0, 20.0, 40.0)
 STALL_FAILURES = 2
 STALL_RECOVERY_LIMIT = 2
 STALL_RECOVERY_SECONDS = 60.0
+BALANCE_SAMPLES = 16
+BALANCE_MIN_SAMPLES = 8
+BALANCE_SAMPLE_SECONDS = 180.0
+BALANCE_STABLE_SECONDS = 120.0
+BALANCE_CHECK_SECONDS = 30.0
+BALANCE_INTERVAL = 180.0
+BALANCE_LIMIT = 3
+BALANCE_SPREAD = 0.20
+BALANCE_GAIN = 0.10
+BALANCE_MIN_GAIN_MS = 200.0
+BALANCE_HORIZON = 180.0
 _RETIREMENTS = {
     "Shared channels are no longer enabled; restoring ordinary scans": ("scope-changed", True),
     "Channel sharing did not complete; restoring ordinary scans": ("handoff-timeout", True),
@@ -98,7 +110,8 @@ def _incarnation(fingerprint):
 def _ordinary(adapter):
     out = dict(adapter)
     for key in ("scan_plan", "scan_observer", "shared_scan", "shared_generation", "shared_revision",
-                "shared_request", "shared_request_kind", "shared_assigned_freqs", "scan_result_bands"):
+                "shared_request", "shared_request_kind", "shared_assigned_freqs", "scan_result_bands",
+                "scan_execution_seconds"):
         out.pop(key, None)
     return out
 
@@ -142,6 +155,8 @@ class _Member:
     request_sequence: int = 0
     last_success: float | None = None
     recovery_required: bool = False
+    pending_steady: bool = False
+    cost_samples: tuple = ()
 
 
 @dataclass
@@ -316,6 +331,10 @@ class Shared:
         self.logs, self.history_factory = logs, history_factory
         self.history_active = active or (lambda _: False)
         self.paused = _Paused()
+        self.balance_attempts = 0
+        self.balance_last = self.balance_stable_since = None
+        self.balance_next_check = 0.0
+        self.balance_candidate = self.balance_plan = None
 
     def _ensure_history(self, nodes):
         # Stock Auto and Auto USB-only need no historical file reads. Native
@@ -443,6 +462,9 @@ class Shared:
         if not self.retired:
             self.generation += 1
         self.retired, self.state, self.phase, self.reason = True, "failed", "restoring", reason
+        self.balance_stable_since = self.balance_candidate = self.balance_plan = None
+        for member in self.members.values():
+            member.cost_samples, member.pending_steady = (), False
         self.deadline = None
         self.reason_code, self.recoverable = code, recoverable
         self.recovery_topology = self.recovery_stable_at = None
@@ -528,6 +550,7 @@ class Shared:
     def _request_topology_locked(self):
         if self.closed or self.retired or self._activity_stopped():
             return
+        self.balance_stable_since = self.balance_candidate = self.balance_plan = None
         if not self.topology_dirty:
             self.generation += 1
             self.topology_epoch += 1
@@ -536,6 +559,8 @@ class Shared:
         self.state, self.phase, self.reason = "pending", "recovering", "Rebalancing connected radios"
         for member in self.members.values():
             member.receipt = None
+            member.cost_samples = ()
+            member.pending_steady = False
             if member.ready:
                 self._set_current(member, member.fingerprint[5])
 
@@ -757,6 +782,8 @@ class Shared:
             member.receipt = None
             member.schedule, member.schedule_epoch, member.pending_request = None, None, None
             member.last_success = None
+            member.cost_samples = ()
+            member.pending_steady = False
 
     def _priority_members_locked(self, profile):
         if self.visit_mode == "auto" or self.state != "active" or self.phase != "shared" or \
@@ -792,6 +819,7 @@ class Shared:
         member.request_sequence += 1
         token = member.request_sequence
         member.pending_request = (self.generation, member.revision, token, kind, requested, member.current)
+        member.pending_steady = self.state == "active" and self.phase == "shared" and member.ready
         return requested, kind, token
 
     def _fresh(self, member):
@@ -814,6 +842,7 @@ class Shared:
         self.node_prior = prior
         self.node_receipts = {}
         self.topology_dirty = False
+        self.balance_stable_since = self.balance_candidate = None
         self.generation += 1
         self.state, self.phase, self.reason = "pending", "preparing", "Preparing exact channel assignments"
         self.deadline = self.clock() + TRANSITION_SECONDS
@@ -824,6 +853,8 @@ class Shared:
             member.receipt = None
             member.schedule, member.schedule_epoch, member.pending_request = None, None, None
             member.last_success = None
+            member.cost_samples = ()
+            member.pending_steady = False
         self._stage_usb_locked()
 
     def _stage_usb_locked(self):
@@ -835,11 +866,98 @@ class Shared:
                 self._set_current(member, member.fingerprint[5])
                 return
 
-    def _layout_locked(self):
-        workers = [dict(radio_id=k, freqs=m.fingerprint[5], kind="usb", channel_ms=m.cost_ms, overhead_ms=20.)
+    def _workers_locked(self, costs=None):
+        workers = [dict(radio_id=k, freqs=m.fingerprint[5], kind="usb",
+                        channel_ms=(costs or {}).get(k, m.cost_ms), overhead_ms=20.)
                    for k, m in sorted(self.members.items())]
         workers += [dict(radio_id="node:" + k, freqs=r["legal_frequencies"], kind="node", channel_ms=100., overhead_ms=20.)
                     for k, r in sorted(self.node_rows.items())]
+        return workers
+
+    def _balance_scope_locked(self, popular):
+        return (tuple(sorted((k, m.fingerprint) for k, m in self.members.items())),
+                tuple(sorted(self.node_signatures.items())), self.required, popular)
+
+    def _steady_cost_locked(self, member, now):
+        samples = [cost for stamp, cost in member.cost_samples if 0 <= now - stamp <= BALANCE_SAMPLE_SECONDS]
+        if len(samples) < BALANCE_MIN_SAMPLES or now - member.cost_samples[-1][0] >= FRESH_SECONDS:
+            return None
+        samples.sort()
+        median = statistics.median(samples)
+        trim = len(samples) // BALANCE_MIN_SAMPLES
+        middle = samples[trim:-trim]
+        if middle[-1] - middle[0] > median * BALANCE_SPREAD:
+            return None
+        return median
+
+    def _maybe_balance_locked(self, rows):
+        """Propose a bounded coverage handoff only after persistent net benefit."""
+        now = self.clock()
+        if self.closed or self.retired or self._activity_stopped() or self.state != "active" or \
+                self.phase != "shared" or self.topology_dirty or self.retiring or self.uncovered or \
+                self.recovery_state or self.suspended_nodes or self.balance_attempts >= BALANCE_LIMIT or \
+                len(self.members) < 2 or self.balance_stable_since is None or \
+                now - self.balance_stable_since < BALANCE_STABLE_SECONDS or \
+                self.balance_last is not None and now - self.balance_last < BALANCE_INTERVAL:
+            self.balance_candidate = None
+            return
+        if now < self.balance_next_check:
+            return
+        self.balance_next_check = now + BALANCE_CHECK_SECONDS
+        # An idle member has no measured steady work. Do not invent a cost or
+        # dispatch a new scan merely to enable this optional optimization.
+        if any(not m.current or not m.ready or not self._fresh(m) or m.plan.closed or
+               m.plan.proxy is None or m.plan.proxy.state != "ready" or m.recovery_required or
+               self.stalls.get(k) is not None and self.stalls[k].state not in ("clear", "verified")
+               for k, m in self.members.items()) or any(
+                not self._node_fresh(rows.get(k, {}), phase="committed", frequencies=f)
+                for k, f in self.node_targets.items()):
+            self.balance_candidate = None
+            return
+        costs = {k: self._steady_cost_locked(m, now) for k, m in self.members.items()}
+        if any(value is None for value in costs.values()):
+            self.balance_candidate = None
+            return
+        workers = self._workers_locked(costs)
+        previous = {k: m.current for k, m in self.members.items()}
+        previous.update({"node:" + k: f for k, f in self.node_targets.items()})
+        popular = self._popular()
+        try:
+            plan = work_plan.allocate(workers, required=self.required, previous=previous,
+                                      popular=popular, now=now)
+        except ValueError:
+            self.balance_candidate = None
+            return
+        if not plan.complete or all(tuple(previous.get(k, ())) == f for k, f in plan.assignments.items()):
+            self.balance_candidate = None
+            return
+        def elapsed(worker, frequencies):
+            return worker["channel_ms"] * len(frequencies) + (worker["overhead_ms"] if frequencies else 0.)
+        old = max(elapsed(worker, previous.get(worker["radio_id"], ())) for worker in workers)
+        proposed = max(plan.estimated_ms.values())
+        gain = old - proposed
+        # Charge twice the full-expansion plus narrowed-sweep critical path.
+        # A short-lived modeled gain must not pay for a real coverage handoff.
+        handoff = max(elapsed(worker, worker["freqs"]) for worker in workers) + proposed
+        saved = gain * math.floor(BALANCE_HORIZON * 1000. / old)
+        if gain < max(BALANCE_MIN_GAIN_MS, old * BALANCE_GAIN) or saved < 2. * handoff:
+            self.balance_candidate = None
+            return
+        signature = tuple(sorted(plan.assignments.items()))
+        scope = self._balance_scope_locked(popular)
+        if self.balance_candidate is None or self.balance_candidate[:2] != (scope, signature):
+            self.balance_candidate = (scope, signature, now)
+            return
+        if now - self.balance_candidate[2] < BALANCE_CHECK_SECONDS:
+            return
+        self.balance_attempts += 1
+        self.balance_last = now
+        self._request_topology_locked()
+        # Expanded/settling scans must not replace the proposal's steady costs.
+        self.balance_plan = (scope, plan)
+
+    def _layout_locked(self):
+        workers = self._workers_locked()
         target = set(self.required)
         for worker in workers:
             target.update(worker["freqs"])
@@ -853,11 +971,13 @@ class Shared:
         self.popular = popular
         self.popular_history_ready, self.popular_channel_count = bool(popular), len(popular)
         try:
-            plan = work_plan.allocate(workers, required=self.required, previous=previous,
-                                      popular=popular, now=self.clock())
+            plan = self.balance_plan[1] if self.balance_plan is not None and \
+                self.balance_plan[0] == self._balance_scope_locked(popular) else work_plan.allocate(
+                    workers, required=self.required, previous=previous, popular=popular, now=self.clock())
         except ValueError:
             self._retire_locked("Channel assignments could not be validated; restoring ordinary scans")
             return
+        self.balance_plan = None
         self.uncovered = plan.uncovered
         for identity, member in self.members.items():
             member.desired = plan.assignments[identity]
@@ -1019,6 +1139,8 @@ class Shared:
                                     "Some enabled channels have no available radio" if self.uncovered else "", None
                                 self.node_receipts = {key: dict(rows[key]) for key in self.node_targets}
                                 self.recovery_state = ""
+                                self.balance_stable_since = self.clock()
+                                self.balance_next_check = self.clock() + BALANCE_STABLE_SECONDS
                     elif self.phase == "shared":
                         for member in tuple(self.members.values()):
                             if not self._fresh(member):
@@ -1026,6 +1148,7 @@ class Shared:
                         if any(not self._node_fresh(rows[k], phase="committed", frequencies=f)
                                for k, f in self.node_targets.items()):
                             self._request_topology_locked()
+                        self._maybe_balance_locked(rows)
                 generation = self.generation
             if action == "cleanup":
                 self._cleanup()
@@ -1114,7 +1237,9 @@ class Shared:
                     member.receipt = None
                     self._quarantine_locked(member)
                     return
+                steady = member.pending_steady
                 member.pending_request = None
+                member.pending_steady = False
                 if member.schedule is None or not member.schedule.succeeded(kind, actual):
                     self._retire_locked("Invalid shared scan receipt; restoring ordinary scans")
                     return
@@ -1128,7 +1253,11 @@ class Shared:
                     return
                 member.receipt = (generation, member.revision, actual, self.clock())
                 if actual:
-                    member.cost_ms = max(.1, min(60000., duration * 1000 / len(actual)))
+                    measured = adapter.get("scan_execution_seconds")
+                    reliable = _finite(measured) and 0 < measured <= managed_scan.RPC_TIMEOUT + 15.
+                    member.cost_ms = max(.1, min(60000., (measured if reliable else duration) * 1000 / len(actual)))
+                    if reliable and steady and self.state == "active" and self.phase == "shared":
+                        member.cost_samples = (member.cost_samples + ((self.clock(), member.cost_ms),))[-BALANCE_SAMPLES:]
                 if not member.ready and actual == member.fingerprint[5]:
                     self._stall_completed_locked(member)
                     member.ready = True
@@ -1325,6 +1454,9 @@ class Shared:
                 self.closed = True
                 self.generation += 1
                 self.deadline = None
+                self.balance_stable_since = self.balance_candidate = self.balance_plan = None
+                for member in self.members.values():
+                    member.cost_samples, member.pending_steady = (), False
                 self.recoverable, self.recovery_state, self.recovery_due = False, "", None
             self._cleanup()
             if self.guard is not None:

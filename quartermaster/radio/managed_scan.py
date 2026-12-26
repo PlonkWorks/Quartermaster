@@ -5,6 +5,7 @@ and the radio-helper session. It drains the helper before restoring ownership,
 including when the application socket closes. No saved connection is edited.
 """
 
+import copy
 import json
 import os
 from pathlib import Path
@@ -82,6 +83,8 @@ class Lease:
         self.system, self.journal, self.connect, self.sleep = system, journal, connect, sleep
         self.client = None
         self.row = None
+        # Separate confirmed persistence from the mutable live row and identity.
+        self._durable_scan = None
         self.phase = "preflight"
         rows = journal.read()
         if len(rows) > 1 or any(not self.valid(row) for row in rows):
@@ -122,11 +125,13 @@ class Lease:
         return owner, bus_id, path, props
 
     def _clear(self):
+        self._durable_scan = None
         self.journal.write([])
         self.row = None
 
     def recover(self, recording=False):
         """Restore a previous lease before another one is allowed to start."""
+        self._durable_scan = None
         self.phase = "restore"
         if self.row is None:
             return True
@@ -251,10 +256,19 @@ class Lease:
         _, _, _, props = self._live(iface, row["identity"])
         if props["Managed"] or props["ActiveConnection"] != "/" or self.system.routed(iface):
             raise Declined("Adapter ownership changed; scanning all bands")
-        # Persist before sending: a lost reply must be treated as a possible scan.
+        # Persist before the first send or any changed recovery state. Later
+        # scans in this live session have the same durable undo obligation,
+        # including when their replies are lost.
         saved = dict(row, scan_sent=True)
         saved.pop("session_live", None)
-        self.journal.write([saved])
+        cached = self._durable_scan
+        if (row.get("session_live") is not True or cached is None or
+                cached[0] is not self.client or cached[1] != saved):
+            self._durable_scan = None  # An uncertain write cannot authorize a later skip.
+            snapshot = copy.deepcopy(saved)
+            self.journal.write([saved])
+            if row.get("session_live") is True and self.client is not None:
+                self._durable_scan = (self.client, snapshot)
         row["scan_sent"] = True
         return self.client.request("exclusive_scan", timeout=RPC_TIMEOUT, iface=iface, freqs=freqs)
 
@@ -296,6 +310,7 @@ class Lease:
         try:
             return self.recover(recording=recording)
         finally:
+            self._durable_scan = None
             if self.client is not None:
                 self.client.close()
                 self.client = None
