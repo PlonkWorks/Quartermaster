@@ -169,3 +169,37 @@ def test_jcmk_status_exposes_shared_receive_recovery_counters():
     node.receive_errors, node.receive_retries = 4, 3
     status = node.status()
     assert status["rx_errors"] == 4 and status["rx_retries"] == 3
+
+
+@pytest.mark.parametrize("new_channel", [5, 37])
+@pytest.mark.parametrize("retry_newer", [False, True])
+def test_unexpired_receipt_does_not_remove_a_stronger_replacement_observation(new_channel, retry_newer):
+    node, radio = make()
+    queue(node)
+    node.drain()
+    first = radiod.read_enow(radio.sent[-1][1])[1]
+    node.sighting(BSSID, new_channel, -40, 0x04, b"Updated six")
+    if retry_newer:
+        node.drain()
+    newer = node.queue[BSSID]
+    node.frame(incoming(radiod.enow(radiod.RECORD_ACK, first, EXPECTED)))
+    assert node.queue[BSSID] == newer
+    assert first not in node.late and not node.sent and node.updates == 0
+    radio.replies = [(CORE, 0, b"W6,%d" % (5950 + 5 * new_channel))]
+    node.drain()
+    assert radiod.read_enow(radio.sent[-1][1])[2] == newer[0]
+    assert not node.queue and node.sent == {BSSID} and node.updates == 1
+
+
+def test_same_record_retry_success_ignores_each_older_receipt_without_double_counting():
+    node, radio = make()
+    queue(node)
+    node.drain()
+    node.drain()
+    old_counters = [radiod.read_enow(payload)[1] for _, payload in radio.sent]
+    radio.replies = [(CORE, 0, EXPECTED)]
+    node.drain()
+    assert not node.queue and node.sent == {BSSID} and node.updates == 1
+    for counter in reversed(old_counters):
+        node.frame(incoming(radiod.enow(radiod.RECORD_ACK, counter, EXPECTED)))
+        assert not node.queue and node.sent == {BSSID} and node.updates == 1

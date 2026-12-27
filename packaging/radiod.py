@@ -2230,7 +2230,7 @@ class JcmkNode(SixGhzNode):
                 self.delivered(self.waiting[1])
                 self.encrypted = self.waiting = None
             elif counter in self.late:
-                bssid, fate, sent_at, expected = self.late[counter]
+                bssid, fate, sent_at, expected, line = self.late[counter]
                 if now - sent_at >= JCMK_LATE:
                     self.late.pop(counter)
                     return
@@ -2238,8 +2238,14 @@ class JcmkNode(SixGhzNode):
                     return
                 self.late.pop(counter)
                 self.unanswered, self.encrypted = 0, None
-                if fate == "again" and self.queue.pop(bssid, None) is None:
-                    return
+                if fate == "again":
+                    held = self.queue.get(bssid)
+                    # A stronger sighting can replace this retry while its
+                    # receipt is in flight. Only that exact record is owned
+                    # by this receipt; leave a newer observation queued.
+                    if held is None or held[0] != line:
+                        return
+                    self.queue.pop(bssid)
                 if fate == "dropped":
                     self.dropped -= 1
                 if fate != "sent":
@@ -2323,16 +2329,16 @@ class JcmkNode(SixGhzNode):
                 continue
             self.unanswered += 1
             if self.unanswered >= JCMK_UNCONFIRMED:
-                self.late[self.counter] = (bssid, "sent", self.clock(), expected)
+                self.late[self.counter] = (bssid, "sent", self.clock(), expected, line)
                 self.delivered(bssid)
                 check = False
                 continue
             if tries + 1 >= JCMK_SENDS:
-                self.late[self.counter] = (bssid, "dropped", self.clock(), expected)
+                self.late[self.counter] = (bssid, "dropped", self.clock(), expected, line)
                 self.dropped += 1
                 self.last_sent[bssid] = self.clock()
             else:
-                self.late[self.counter] = (bssid, "again", self.clock(), expected)
+                self.late[self.counter] = (bssid, "again", self.clock(), expected, line)
                 self.queue[bssid] = (line, rssi, tries + 1)
             break
         if len(self.last_sent) > 8192:
