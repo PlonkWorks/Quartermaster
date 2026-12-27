@@ -33,6 +33,8 @@ def repository(tmp_path, monkeypatch):
     command("config", "core.autocrlf", "false")
     Path("tools").mkdir()
     Path("tools/build_image.sh").write_text("original builder\n")
+    Path("quartermaster").mkdir()
+    Path("quartermaster/app.py").write_text("unchanged runtime\n")
     command("add", ".")
     command("commit", "-qm", "tagged app")
     app = command("rev-parse", "HEAD")
@@ -75,6 +77,17 @@ def test_prepare_copies_only_the_validated_builder_and_never_changes_head(reposi
         image_repair.checked_source("HEAD")
 
 
+def test_repair_cannot_hide_a_removed_runtime_file_as_a_documentation_rename(repository):
+    directory, command, app = repository
+    (directory / "docs").mkdir()
+    command("mv", "quartermaster/app.py", "docs/app.py")
+    command("commit", "-qm", "move runtime into documentation")
+    builder = command("rev-parse", "HEAD")
+    command("checkout", "-q", app)
+    with pytest.raises(ValueError, match="changes tagged inputs"):
+        image_repair.checked_source(builder)
+
+
 def parts(tmp_path, monkeypatch):
     monkeypatch.setattr(image_repair, "checked_source", lambda builder: APP)
     monkeypatch.setattr(image_repair, "git", lambda *args: APP)
@@ -98,6 +111,14 @@ def test_receipt_combines_only_matching_images_and_records_the_package(tmp_path,
     assert len(row["images"]) == 2 and row["package_sha256"] == "d" * 64
     assert row["builder_commit"] == row["workflow_commit"] == BUILDER
     assert row["app_commit"] == APP and row["workflow_run_id"] == RUN
+
+
+def test_combine_cli_accepts_the_exact_workflow_argument_order(tmp_path, monkeypatch):
+    records = parts(tmp_path, monkeypatch)
+    output = tmp_path / "image-build.json"
+    image_repair.main(["combine", "--builder", BUILDER, "--tag", TAG, "--run", str(RUN),
+                       "--out", str(output), *map(str, records)])
+    assert len(json.loads(output.read_text())["images"]) == 2
 
 
 @pytest.mark.parametrize("field", ["app_commit", "builder_commit", "workflow_commit", "workflow_run_id",

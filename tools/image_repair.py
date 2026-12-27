@@ -27,7 +27,7 @@ def checked_source(builder):
     app = git("rev-parse", "HEAD")
     if git("rev-parse", builder + "^{commit}") != builder:
         raise ValueError("The builder commit does not match")
-    changed = git("diff", "--name-only", app, builder).splitlines()
+    changed = git("diff", "--no-renames", "--name-only", app, builder).splitlines()
     forbidden = [path for path in changed if path not in TOOLS and not path.startswith(("tests/", "docs/"))]
     if forbidden:
         raise ValueError("Image repair changes tagged inputs: " + ", ".join(forbidden))
@@ -110,7 +110,7 @@ def main(argv=None):
     parser.add_argument("--hat")
     parser.add_argument("--out", type=Path)
     parser.add_argument("parts", nargs="*")
-    args = parser.parse_args(argv)
+    args = parser.parse_intermixed_args(argv)
     if args.action == "prepare":
         checked_source(args.builder)
         script = subprocess.check_output(["git", "show", args.builder + ":tools/build_image.sh"])

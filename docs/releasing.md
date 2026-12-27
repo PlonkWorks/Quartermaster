@@ -39,6 +39,9 @@ builder/workflow commit, run ID and image checksums. The distribution verifier v
 and the successful image, boot and publication jobs from that same run. A failed repair run publishes
 no images. Never move the application tag, replace its `.deb`, or treat this repair as new hardware
 acceptance. Ordinary tag-triggered and scheduled builds retain their existing source path.
+Consequently, rebuilding an existing repaired tag requires `repair_builder` again: a default monthly
+run still uses that tag's original builder. A later application release can carry the corrected builder
+in its own immutable tag and return to the normal rebuild path.
 
 ## Publish each destination
 
