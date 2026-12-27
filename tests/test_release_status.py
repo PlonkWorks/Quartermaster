@@ -406,3 +406,262 @@ def test_successful_exact_head_release_keeps_legacy_flow(distribution):
     report = audit.run()
     assert row(report, "Source and workflows")["status"] == "pass"
     assert "dispatch" not in row(report, "Source and workflows")["detail"]
+
+
+def image_repair_receipt(distribution):
+    audit, client, root = distribution
+    runs = client.data[root + "actions/runs?head_sha=" + "a" * 40 + "&per_page=100"]["workflow_runs"]
+    next(run for run in runs if run["name"] == "Raspberry Pi images")["conclusion"] = "failure"
+    images = {asset["name"]: asset["digest"].removeprefix("sha256:")
+              for asset in client.data[root + "releases/tags/pi-v1.5.4"]["assets"] if asset["name"].endswith(".img.xz")}
+    receipt = {"schema": 1, "repaired": True, "app_tag": "pi-v1.5.4", "app_commit": "a" * 40,
+               "builder_commit": "d" * 40, "workflow_commit": "d" * 40, "workflow_run_id": 84,
+               "package_name": "quartermaster-pi_1.5.4_all.deb", "package_sha256": hashlib.sha256(b"pi").hexdigest(),
+               "images": images}
+    run = {"id": 84, "name": "Raspberry Pi images", "path": ".github/workflows/pi-images.yml",
+           "event": "workflow_dispatch", "head_sha": "d" * 40, "status": "completed", "conclusion": "success"}
+    client.data[root + "actions/runs/84"] = run
+    jobs = [{"name": name, "run_id": 84, "head_sha": "d" * 40, "status": "completed", "conclusion": "success"}
+            for name in ("release", "Image for st7735-128", "Image for st7789-240",
+                         "First start of the st7735-128 image, default login",
+                         "First start of the st7789-240 image, set up as Raspberry Pi Imager does", "publish")]
+    client.data[root + "actions/runs/84/jobs?filter=latest&per_page=100"] = {"total_count": len(jobs), "jobs": jobs}
+    return receipt, run, jobs
+
+
+def publish_image_receipt(distribution, receipt):
+    audit, client, root = distribution
+    text = receipt if isinstance(receipt, str) else json.dumps(receipt)
+    data = text.encode("utf-8")
+    name = "image-build.json"
+    url = "https://github.com/" + audit.repo + "/releases/download/pi-v1.5.4/" + name
+    asset = {"name": name, "browser_download_url": url, "size": len(data),
+             "digest": "sha256:" + hashlib.sha256(data).hexdigest(), "state": "uploaded"}
+    client.data[root + "releases/tags/pi-v1.5.4"]["assets"].append(asset)
+    client.data[url] = text
+    return asset
+
+
+@pytest.mark.parametrize("original", ["failure", "missing", "running", "success"])
+def test_image_repair_receipt_qualifies_only_the_immutable_package_and_checked_images(distribution, original):
+    audit, client, root = distribution
+    receipt, _, _ = image_repair_receipt(distribution)
+    runs = client.data[root + "actions/runs?head_sha=" + "a" * 40 + "&per_page=100"]["workflow_runs"]
+    original_run = next(run for run in runs if run["name"] == "Raspberry Pi images")
+    if original == "missing":
+        runs.remove(original_run)
+    elif original == "running":
+        original_run.update(status="in_progress", conclusion=None)
+    else:
+        original_run["conclusion"] = original
+    publish_image_receipt(distribution, receipt)
+    report = audit.run()
+    assert rs.exit_code(report) == 0
+    assert row(report, "Source and workflows")["status"] == "pass"
+    assert "image repair dispatch 84" in row(report, "Source and workflows")["detail"]
+    assert any(url.endswith("quartermaster-pi_1.5.4_all.deb") for url in client.downloaded)
+    assert not any(url.endswith(".img.xz") for url in client.downloaded)
+
+
+def test_cardputer_and_image_receipts_can_qualify_their_separate_dispatches(distribution):
+    audit, _, _ = distribution
+    package, _ = dispatch_receipt(distribution)
+    images, _, _ = image_repair_receipt(distribution)
+    publish_receipt(distribution, package)
+    publish_image_receipt(distribution, images)
+    report = audit.run()
+    assert rs.exit_code(report) == 0
+    detail = row(report, "Source and workflows")["detail"]
+    assert "Release dispatch 42" in detail and "image repair dispatch 84" in detail
+
+
+@pytest.mark.parametrize("key,value", [
+    ("schema", True), ("schema", 2), ("repaired", False), ("repaired", 1),
+    ("app_tag", "pi-v1.5.5"), ("app_commit", "b" * 40), ("app_commit", None),
+    ("builder_commit", "e" * 40), ("builder_commit", None), ("workflow_commit", "d" * 39),
+    ("workflow_commit", None), ("workflow_run_id", True), ("workflow_run_id", "84"),
+    ("workflow_run_id", 0), ("workflow_run_id", 2**63), ("package_name", "quartermaster-pi_1.5.5_all.deb"),
+    ("package_sha256", "f" * 64), ("package_sha256", None), ("images", []), ("images", {}),
+])
+def test_image_receipt_rejects_malformed_or_unrelated_evidence(distribution, key, value):
+    audit, _, _ = distribution
+    receipt, _, _ = image_repair_receipt(distribution)
+    receipt[key] = value
+    publish_image_receipt(distribution, receipt)
+    assert row(audit.run(), "Source and workflows")["status"] == "fail"
+
+
+@pytest.mark.parametrize("change", ["missing", "extra", "duplicate", "nested_duplicate", "list", "broken"])
+def test_image_receipt_requires_unambiguous_schema(distribution, change):
+    audit, _, _ = distribution
+    receipt, _, _ = image_repair_receipt(distribution)
+    if change == "missing":
+        del receipt["schema"]
+    elif change == "extra":
+        receipt["other"] = 1
+    elif change == "duplicate":
+        receipt = json.dumps(receipt)[:-1] + ', "schema": 1}'
+    elif change == "nested_duplicate":
+        name, digest = next(iter(receipt["images"].items()))
+        receipt = json.dumps(receipt).replace('"images": {', '"images": {' + json.dumps(name) + ':' + json.dumps(digest) + ',')
+    elif change == "list":
+        receipt = "[]"
+    else:
+        receipt = "{"
+    publish_image_receipt(distribution, receipt)
+    assert row(audit.run(), "Source and workflows")["status"] == "fail"
+
+
+@pytest.mark.parametrize("change", ["digest", "size", "zero", "bool", "oversize", "url", "state", "body"])
+def test_image_receipt_checks_its_own_asset_integrity(distribution, change):
+    audit, client, _ = distribution
+    receipt, _, _ = image_repair_receipt(distribution)
+    asset = publish_image_receipt(distribution, receipt)
+    if change == "digest":
+        asset["digest"] = "sha256:" + "f" * 64
+    elif change == "size":
+        asset["size"] += 1
+    elif change == "zero":
+        asset["size"] = 0
+    elif change == "bool":
+        asset["size"] = True
+    elif change == "oversize":
+        asset["size"] = 16385
+    elif change == "url":
+        asset["browser_download_url"] = "https://example.com/image-build.json"
+    elif change == "state":
+        asset["state"] = "new"
+    else:
+        client.data[asset["browser_download_url"]] += " "
+    assert row(audit.run(), "Source and workflows")["status"] == "fail"
+
+
+@pytest.mark.parametrize("key,value", [
+    ("id", 85), ("id", True), ("name", "Tests"), ("path", ".github/workflows/other.yml"),
+    ("event", "push"), ("head_sha", "b" * 40), ("conclusion", "failure"), ("conclusion", "cancelled"),
+])
+def test_image_receipt_requires_its_exact_successful_dispatch(distribution, key, value):
+    audit, _, _ = distribution
+    receipt, run, _ = image_repair_receipt(distribution)
+    run[key] = value
+    publish_image_receipt(distribution, receipt)
+    assert row(audit.run(), "Source and workflows")["status"] == "fail"
+
+
+def test_image_receipt_waits_for_completed_workflow(distribution):
+    audit, _, _ = distribution
+    receipt, run, _ = image_repair_receipt(distribution)
+    run.update(status="in_progress", conclusion=None)
+    publish_image_receipt(distribution, receipt)
+    assert row(audit.run(), "Source and workflows")["status"] == "pending"
+
+
+@pytest.mark.parametrize("index", range(1, 6))
+@pytest.mark.parametrize("change", ["missing", "duplicate", "failed", "skipped", "running", "wrong_run", "wrong_head"])
+def test_every_image_repair_gate_must_pass_in_the_recorded_run(distribution, index, change):
+    audit, client, root = distribution
+    receipt, _, jobs = image_repair_receipt(distribution)
+    job = jobs[index]
+    if change == "missing":
+        jobs.remove(job)
+    elif change == "duplicate":
+        jobs.append(copy.deepcopy(job))
+    elif change == "failed":
+        job["conclusion"] = "failure"
+    elif change == "skipped":
+        job["conclusion"] = "skipped"
+    elif change == "running":
+        job["status"] = "in_progress"
+    elif change == "wrong_run":
+        job["run_id"] = 83
+    else:
+        job["head_sha"] = "e" * 40
+    client.data[root + "actions/runs/84/jobs?filter=latest&per_page=100"]["total_count"] = len(jobs)
+    publish_image_receipt(distribution, receipt)
+    assert row(audit.run(), "Source and workflows")["status"] == "fail"
+
+
+def test_image_receipt_rejects_truncated_job_list(distribution):
+    audit, client, root = distribution
+    receipt, _, _ = image_repair_receipt(distribution)
+    client.data[root + "actions/runs/84/jobs?filter=latest&per_page=100"]["total_count"] = 101
+    publish_image_receipt(distribution, receipt)
+    assert row(audit.run(), "Source and workflows")["status"] == "fail"
+
+
+@pytest.mark.parametrize("change", ["digest", "missing", "extra", "sidecar", "asset", "invalid"])
+def test_image_receipt_covers_exactly_the_published_image_pair(distribution, change):
+    audit, client, root = distribution
+    receipt, _, _ = image_repair_receipt(distribution)
+    filename = next(iter(receipt["images"]))
+    if change == "digest":
+        receipt["images"][filename] = "f" * 64
+    elif change == "missing":
+        del receipt["images"][filename]
+    elif change == "extra":
+        receipt["images"]["other.img.xz"] = "f" * 64
+    elif change == "sidecar":
+        url = next(url for url in client.data if url.endswith(filename + ".sha256"))
+        client.data[url] = "f" * 64 + "  " + filename + "\n"
+    elif change == "asset":
+        asset = next(item for item in client.data[root + "releases/tags/pi-v1.5.4"]["assets"] if item["name"] == filename)
+        asset["digest"] = "sha256:" + "f" * 64
+    else:
+        receipt["images"][filename] = None
+    publish_image_receipt(distribution, receipt)
+    assert row(audit.run(), "Source and workflows")["status"] == "fail"
+
+
+def test_image_receipt_cannot_replace_official_package_bytes_check(distribution):
+    audit, client, _ = distribution
+    receipt, _, _ = image_repair_receipt(distribution)
+    publish_image_receipt(distribution, receipt)
+    url = "https://github.com/" + audit.repo + "/releases/download/pi-v1.5.4/quartermaster-pi_1.5.4_all.deb"
+    client.data[url] = b"xx"
+    report = audit.run()
+    assert row(report, "DIY package")["status"] == "fail"
+    assert row(report, "Source and workflows")["status"] != "pass"
+
+
+@pytest.mark.parametrize("name", ["Tests", "Release", "Raspberry Pi prerelease"])
+def test_image_receipt_cannot_qualify_application_workflows(distribution, name):
+    audit, client, root = distribution
+    receipt, _, _ = image_repair_receipt(distribution)
+    publish_image_receipt(distribution, receipt)
+    runs = client.data[root + "actions/runs?head_sha=" + "a" * 40 + "&per_page=100"]["workflow_runs"]
+    next(run for run in runs if run["name"] == name)["conclusion"] = "failure"
+    assert row(audit.run(), "Source and workflows")["status"] == "fail"
+
+
+def test_failed_image_workflow_without_receipt_still_fails(distribution):
+    audit, _, _ = distribution
+    image_repair_receipt(distribution)
+    assert row(audit.run(), "Source and workflows")["status"] == "fail"
+
+
+def test_image_receipt_cannot_hide_an_inconsistent_imager_manifest(distribution):
+    audit, client, _ = distribution
+    receipt, _, _ = image_repair_receipt(distribution)
+    publish_image_receipt(distribution, receipt)
+    url = next(url for url in client.data if url.endswith("quartermaster.rpi-imager-manifest"))
+    client.data[url] = client.data[url].replace("pi-v1.5.4", "pi-v1.5.3")
+    report = audit.run()
+    assert row(report, "Source and workflows")["status"] == "pass"
+    assert row(report, "Waveshare images and Imager")["status"] == "fail"
+    assert rs.exit_code(report) == 1
+
+
+def test_image_repair_full_downloads_still_check_each_image_once(distribution):
+    audit, client, _ = distribution
+    receipt, _, _ = image_repair_receipt(distribution)
+    publish_image_receipt(distribution, receipt)
+    audit.download_images = True
+    report = audit.run()
+    assert rs.exit_code(report) == 0
+    assert len([url for url in client.downloaded if url.endswith(".img.xz")]) == 2
+
+
+def test_present_image_repair_receipt_cannot_be_ignored_after_a_successful_old_build(distribution):
+    audit, _, _ = distribution
+    publish_image_receipt(distribution, "not a receipt")
+    assert row(audit.run(), "Source and workflows")["status"] == "fail"

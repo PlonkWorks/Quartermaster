@@ -355,7 +355,16 @@ check "app import as $service_user" "$(in_chroot runuser -u "$service_user" -- /
     'cd /usr/lib/quartermaster/app && exec python3 -c "import quartermaster; print(quartermaster.__version__)"')" \
     "$version"
 check "the screen and button modules load as $service_user" "$(in_chroot runuser -u "$service_user" -- python3 -c '
+import atexit
 import importlib.util
+import os
+import tempfile
+# lgpio creates its notification FIFO at import. Use the same private
+# working-directory boundary as application startup, without claiming GPIO.
+gpio_dir = tempfile.TemporaryDirectory(prefix="quartermaster-gpio-check-")
+atexit.register(gpio_dir.cleanup)
+os.chdir(gpio_dir.name)
+os.environ.pop("LG_WD", None)
 import gpiod
 from spidev import SpiDev
 from luma.core.interface.serial import spi
