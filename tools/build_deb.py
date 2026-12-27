@@ -186,7 +186,7 @@ def build(out, target="cardputer"):
         # Gh0st OS supplies firmware for a subset of USB adapters in its own package.
         depends = DEPENDS + ", " + ", ".join(pkg if pi else pkg + " | gh0st-wifi" for pkg in WIFI_FIRMWARE)
         if pi:
-            depends += ", python3-luma.lcd, python3-rpi-lgpio | python3-rpi.gpio, python3-gpiozero"
+            depends += ", python3-luma.lcd, python3-rpi-lgpio | python3-rpi.gpio, python3-gpiozero, python3-lgpio"
         write_linux_text(control / "control",
             "Package: %s\nVersion: %s\nArchitecture: all\nMaintainer: %s\nInstalled-Size: %d\n"
             "Depends: %s\n%sSection: %s\nPriority: optional\n"

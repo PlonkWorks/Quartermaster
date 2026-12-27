@@ -3,7 +3,6 @@
 import os
 import select
 import socket
-import sys
 import threading
 from contextlib import ExitStack
 from functools import partial
@@ -69,14 +68,12 @@ class HatDisplay:
             pins = DISPLAY_PINS
         acquired_gpio = None
         try:
+            import RPi.GPIO as gpio
             if wiring is not None:
-                existing = sys.modules.get("RPi.GPIO")
-                fresh = existing is None or vars(existing).get("_chip") is None
+                fresh = vars(gpio).get("_chip") is None
                 gpio = _aio_display_gpio()
                 if fresh and type(vars(gpio).get("_chip")) is int:
                     acquired_gpio = (gpio, gpio._chip)
-            else:
-                import RPi.GPIO as gpio
             from spidev import SpiDev
             from luma.core.interface.serial import spi
             from luma.lcd.device import st7735, st7789

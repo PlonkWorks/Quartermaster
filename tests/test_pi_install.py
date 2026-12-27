@@ -112,7 +112,7 @@ def test_pi_installer_contains_both_profiles_and_an_unprivileged_launcher(tmp_pa
     depends = subprocess.check_output(["dpkg-deb", "-f", str(deb), "Depends"], text=True).strip().split(", ")
     assert "python3 (>= 3.11)" in depends
     assert "adduser" in depends  # Both packages create the helper's nonlogin identity.
-    assert {"python3-libgpiod", "python3-spidev", "python3-gpiozero",
+    assert {"python3-libgpiod", "python3-spidev", "python3-gpiozero", "python3-lgpio",
             "python3-rpi-lgpio | python3-rpi.gpio"} <= set(depends)
     assert {"firmware-realtek", "firmware-mediatek", "firmware-atheros"} <= set(depends)
     assert "gh0st-wifi" not in meta
