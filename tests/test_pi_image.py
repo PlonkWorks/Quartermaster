@@ -1049,7 +1049,7 @@ def test_the_image_workflow_builds_both_hats_on_tags_monthly_and_on_request():
     assert listing.index("tools/imager_os_list.py") < listing.index("tools/replace_release_assets.sh")
     assert listing.count("tools/imager_os_list.py") == 2 and "--manifest" in listing
     assert '--manifest \\\n  > build/release/quartermaster.rpi-imager-manifest' in listing
-    assert re.search(r"replace_release_assets\.sh \"\$TAG\" \*\.img\.xz \*\.img\.xz\.sha256 quartermaster-imager\.json"
+    assert re.search(r"replace_release_assets\.sh \"\$TAG\" \*\.img\.xz \*\.img\.xz\.sha256 \"\$\{receipt\[@\]\}\" quartermaster-imager\.json"
                      r" \\\n\s+quartermaster\.rpi-imager-manifest$", listing, re.M)
     release = (WORKFLOWS / "release-pi.yml").read_text()
     assert 'index($package) != null and index("SHA256SUMS") != null' in release

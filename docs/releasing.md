@@ -25,6 +25,21 @@ Published tags and versioned packages are immutable. A source correction needs a
 overwrite a package already installed by users. The image workflow has its existing paired replacement
 mechanism for monthly OS rebuilds. Keep previous release assets available for recovery.
 
+An image-builder-only failure can be repaired without replacing the tagged application package. Review
+and test the builder repair first, then dispatch **Raspberry Pi images** from that validated workflow
+commit with the explicit existing Pi tag and `repair_builder: true`. This cannot be combined with
+practice mode. The workflow still checks out the application tag and downloads its checksum-verified
+published `.deb`. It accepts only the reviewed `tools/build_image.sh` override among inputs that create
+image contents; application, packaging, boot-test and other image inputs must match the tag. Test,
+documentation, repair-workflow and verifier changes are permitted as separate release tooling.
+
+Both images and both boot checks must pass before publication. The paired image release includes
+`image-build.json`, recording the unchanged app tag/commit and package checksum separately from the
+builder/workflow commit, run ID and image checksums. The distribution verifier validates this receipt
+and the successful image, boot and publication jobs from that same run. A failed repair run publishes
+no images. Never move the application tag, replace its `.deb`, or treat this repair as new hardware
+acceptance. Ordinary tag-triggered and scheduled builds retain their existing source path.
+
 ## Publish each destination
 
 - **Stock CardputerZero:** use the official AppBuilder `czdev publish` workflow with the checksum-verified
