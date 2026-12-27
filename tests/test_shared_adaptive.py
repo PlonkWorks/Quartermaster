@@ -136,7 +136,9 @@ def test_retry_backoff_and_physical_failure_budget_survive_epochs(make):
             test.adapters[0]["ifindex"] += 100
             test.sources()
             assert member.identity not in test.subject.members
-            assert test.subject.status["quarantined_participant_count"] == 1
+            assert test.subject.status["quarantined_participant_count"] == 0
+            assert test.subject.status["independent_participant_count"] == 1
+            assert "scan_plan" not in test.sources()[0]
 
 
 def test_known_scope_revision_removes_disabled_target_but_unplug_preserves_it(make):

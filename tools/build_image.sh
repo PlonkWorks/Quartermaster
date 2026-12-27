@@ -211,7 +211,7 @@ in_chroot apt-get "${apt_options[@]}" full-upgrade
 
 log "Installing $(basename "$deb")"
 cp "$deb" "$mnt/tmp/quartermaster-pi.deb"
-in_chroot apt-get "${apt_options[@]}" --no-install-recommends install /tmp/quartermaster-pi.deb avahi-daemon
+in_chroot apt-get "${apt_options[@]}" --no-install-recommends install /tmp/quartermaster-pi.deb avahi-daemon python3-lgpio
 in_chroot apt-get -y autoremove --purge
 
 log "Setting up the $service_user service account"
@@ -356,10 +356,12 @@ check "app import as $service_user" "$(in_chroot runuser -u "$service_user" -- /
     "$version"
 check "the screen and button modules load as $service_user" "$(in_chroot runuser -u "$service_user" -- python3 -c '
 import importlib.util
+import gpiod
 from spidev import SpiDev
 from luma.core.interface.serial import spi
 from luma.lcd.device import st7735, st7789
 from gpiozero import Button, DigitalInputDevice
+from gpiozero.pins.lgpio import LGPIOFactory
 print("ok" if importlib.util.find_spec("RPi.GPIO") else "RPi.GPIO is missing")' 2>&1 | tail -n 1)" ok
 check "$service_user uid and group" "$(in_chroot id -u "$service_user"):$(in_chroot id -gn "$service_user")" \
     "$service_id:$service_user"

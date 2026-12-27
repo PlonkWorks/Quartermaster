@@ -205,7 +205,7 @@ def test_usb_settling_expiry_does_not_blame_a_native_node(make):
     assert test.subject.recoverable
 
 
-def test_exhausted_physical_radio_remains_paused_across_global_restart(make):
+def test_exhausted_physical_radio_remains_independent_across_global_restart(make):
     test = make([radio(1), radio(2)])
     test.settle()
     identity = radio(2)["radio_id"]
@@ -226,7 +226,10 @@ def test_exhausted_physical_radio_remains_paused_across_global_restart(make):
     assert identity not in test.subject.members
     assert test.subject.physical_failures[identity] == 3
     assert test.subject.quarantined == quarantine
-    assert test.subject.status["quarantined_participant_count"] == 1
+    assert test.subject.status["quarantined_participant_count"] == 0
+    assert test.subject.status["independent_participant_count"] == 1
+    source = next(source for source in test.sources() if source.get("radio_id") == identity)
+    assert "scan_plan" not in source
     assert_partition(test.subject, FREQUENCIES)
 
 

@@ -544,6 +544,10 @@ def test_the_image_check_loads_every_screen_and_button_module_the_hat_code_impor
     lines = check.group(1).splitlines()
     assert outside - {"import RPi.GPIO"} <= set(lines)
     assert 'print("ok" if importlib.util.find_spec("RPi.GPIO") else "RPi.GPIO is missing")' in lines
+    # gpiozero's LGPIOFactory imports lgpio even when the package's RPi.GPIO
+    # alternative was already supplied by the image's older implementation.
+    assert "python3-lgpio" in SCRIPT.read_text().split(
+        "--no-install-recommends install /tmp/quartermaster-pi.deb")[1].split("\n")[0]
 
 
 @pytest.mark.skipif(not shutil.which("find"), reason="needs find")
