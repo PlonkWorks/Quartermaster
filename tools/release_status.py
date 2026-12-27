@@ -260,6 +260,7 @@ class Audit:
         require(content["version"] == self.version, "Tagged application version does not match")
         runs = self.api("actions/runs?head_sha=" + self.commit + "&per_page=100")["workflow_runs"]
         recorded_release = None
+        recorded_images = None
         for name in ("Tests", "Release", "Raspberry Pi prerelease", "Raspberry Pi images"):
             matching = [run for run in runs if run["name"] == name and run["head_sha"] == self.commit]
             latest = max(matching, key=lambda run: run["id"]) if matching else None
@@ -267,6 +268,10 @@ class Audit:
                                       latest["conclusion"] != "success"):
                 recorded_release = self.cardputer_build_receipt()
                 if recorded_release:
+                    continue
+            if name == "Raspberry Pi images":
+                recorded_images = self.image_build_receipt()
+                if recorded_images:
                     continue
             if not matching:
                 raise Pending("No run found for " + name + " at the tagged commit")
@@ -277,7 +282,84 @@ class Audit:
         if recorded_release:
             detail = "Both tags, exact-source Tests/Pi workflows and CardputerZero package receipt verify " + self.commit
             detail += "; successful Release dispatch " + str(recorded_release)
+        if recorded_images:
+            detail = "Both tags and exact-source application tests/packages verify " + self.commit
+            if recorded_release:
+                detail += "; successful Release dispatch " + str(recorded_release)
+            detail += "; immutable-package image repair dispatch " + str(recorded_images) + " and all five image/boot/publish gates verify"
         return detail
+
+    def image_build_receipt(self):
+        """Allow a recorded builder repair without changing the released application."""
+        name = "image-build.json"
+        if name not in self.releases.get("pi", (None, {}))[1]:
+            return False
+        asset = self.asset("pi", name)
+        require(type(asset.get("size")) is int and 0 < asset["size"] <= 16384,
+                "Invalid image build receipt size")
+        text = self.asset_text("pi", name)
+        data = text.encode("utf-8")
+        require(len(data) == asset["size"], "Image build receipt size differs")
+        self.verify_asset("pi", name, hashlib.sha256(data).hexdigest())
+        try:
+            record = json.loads(text, object_pairs_hook=unique_fields)
+        except json.JSONDecodeError as exc:
+            raise IntegrityError("Invalid image build receipt JSON") from exc
+        fields = {"schema", "repaired", "app_tag", "app_commit", "builder_commit", "workflow_commit",
+                  "workflow_run_id", "package_name", "package_sha256", "images"}
+        require(isinstance(record, dict) and set(record) == fields, "Invalid image build receipt fields")
+        require(type(record["schema"]) is int and record["schema"] == 1 and record["repaired"] is True,
+                "Unsupported image build receipt schema or repair flag")
+        require(record["app_tag"] == "pi-v" + self.version and record["app_commit"] == self.commit,
+                "Image build receipt application differs")
+        for field in ("app_commit", "builder_commit", "workflow_commit"):
+            require(isinstance(record[field], str) and COMMIT.fullmatch(record[field]),
+                    "Invalid image build receipt " + field)
+        require(record["builder_commit"] == record["workflow_commit"], "Image builder and workflow commits differ")
+        run_id = record["workflow_run_id"]
+        require(type(run_id) is int and 0 < run_id < 2**63, "Invalid image build receipt workflow run")
+        package_name = "quartermaster-pi_" + self.version + "_all.deb"
+        require(record["package_name"] == package_name, "Image build receipt package name differs")
+        digest = record["package_sha256"]
+        require(isinstance(digest, str) and SHA.fullmatch(digest), "Invalid image build receipt package SHA-256")
+        package = self.packages.get("pi")
+        if package is None:
+            raise Pending("DIY package download must verify before using the image build receipt")
+        require(package["sha256"] == digest, "Image build receipt package differs")
+        self.verify_asset("pi", package_name, digest)
+        images = record["images"]
+        names = {"quartermaster-pi-%s-waveshare-%s-lcd-hat.img.xz" % (self.version, hat) for hat in HATS}
+        require(isinstance(images, dict) and set(images) == names, "Image build receipt variants differ")
+        for filename, digest in images.items():
+            require(isinstance(digest, str) and SHA.fullmatch(digest), "Invalid image build receipt image SHA-256")
+            require(sums(self.asset_text("pi", filename + ".sha256")) == {filename: digest},
+                    "Image build receipt checksum differs: " + filename)
+            self.verify_asset("pi", filename, digest)
+        run = self.api("actions/runs/" + str(run_id))
+        require(isinstance(run, dict), "Invalid recorded image workflow response")
+        require(type(run.get("id")) is int and run["id"] == run_id and
+                run.get("name") == "Raspberry Pi images" and run.get("path") == ".github/workflows/pi-images.yml" and
+                run.get("event") == "workflow_dispatch" and run.get("head_sha") == record["workflow_commit"],
+                "Image build receipt workflow differs")
+        if run.get("status") != "completed":
+            raise Pending("Recorded image repair workflow is not completed")
+        require(run.get("conclusion") == "success", "Recorded image repair workflow did not succeed")
+        jobs = self.api("actions/runs/%s/jobs?filter=latest&per_page=100" % run_id)
+        require(isinstance(jobs, dict) and type(jobs.get("total_count")) is int and
+                isinstance(jobs.get("jobs"), list) and 0 < jobs["total_count"] <= 100 and
+                len(jobs["jobs"]) == jobs["total_count"], "Incomplete image repair job evidence")
+        expected = {"Image for st7735-128", "Image for st7789-240",
+                    "First start of the st7735-128 image, default login",
+                    "First start of the st7789-240 image, set up as Raspberry Pi Imager does", "publish"}
+        gated = [job for job in jobs["jobs"] if isinstance(job, dict) and job.get("name") in expected]
+        require(len(gated) == len(expected) and {job["name"] for job in gated} == expected,
+                "Image repair requires both image builds, both boot checks and publication")
+        for job in gated:
+            require(type(job.get("run_id")) is int and job["run_id"] == run_id and
+                    job.get("head_sha") == record["workflow_commit"] and
+                    job.get("status") == "completed" and job.get("conclusion") == "success",
+                    "Image repair job did not pass in the recorded run: " + job["name"])
+        return run_id
 
     def latest(self):
         release = self.api("releases/latest")
