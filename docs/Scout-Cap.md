@@ -11,6 +11,13 @@ Quartermaster 1.5.7 also includes a separate GPIO FLOW node connection and expli
 CardputerZero host; installing the application alone does not create the GPIO UART. The application version,
 Scout firmware profile and host boot setup are separate choices.
 
+For the current seated connection, use **Scout Cap Companion** in **Node > Flash a node**.
+It installs the official Pingequa Scout Cap `v0.4.1` image. Start with the
+[Companion installation and role guide](Scout-Companion.md#choose-the-matching-firmware).
+**Legacy Scout USB** and **Legacy Scout FLOW2** are separately labelled firmware families;
+select them only for their matching older host workflows. First installation erases Scout
+settings, requires detached native USB and does not migrate the host configuration.
+
 The following table describes the available paths and their acceptance status.
 
 | Connection and firmware | Available in Quartermaster | Hardware acceptance |
@@ -30,9 +37,9 @@ check and a 6 minute 6 second mixed-adapter recording with the Scout seated and 
 The saved output cannot attribute individual WiGLE rows to Scout, and this short check does not establish
 wireless hub performance or long-term reliability.
 
-For a seated Quartermaster node, start with the [GPIO FLOW guide](Scout-GPIO-Flow.md). For a factory-firmware
-check without reflashing, use the steps below. The released USB image and FLOW profile are separate; an
-ordinary USB node update does not convert a Scout into a GPIO node.
+For an existing legacy FLOW2 node, retain the [GPIO FLOW guide](Scout-GPIO-Flow.md). For a factory-firmware
+check without reflashing, use the steps below. The USB, FLOW2 and Companion profiles are separate; an
+ordinary USB node update does not convert a Scout into a different host profile.
 
 The GPIO guide includes [first installation using the CardputerZero itself](Scout-GPIO-Flow.md#first-installation-on-cardputerzero),
 updates, recovery and disabling the host setup. Flashing uses a USB data cable while detached; after setup,

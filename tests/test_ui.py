@@ -1437,8 +1437,8 @@ def test_first_install_offers_chip_selection_and_scout_checks_before_writing(tmp
     app.flasher_class.chip = flasher.chip_named("esp32c3")
     open_entry(app, "flash")
     press(app, "ENTER")
-    assert [row[0] for row in app.screen.options] == ["auto", "esp32c5", "esp32c3", "esp32c6", "esp32s3", "scout", "scout-gpio"]
-    app.screen.index = 5
+    assert [row[0] for row in app.screen.options] == ["auto", "esp32c5", "esp32c3", "esp32c6", "esp32s3", "scout-companion", "scout", "scout-gpio"]
+    app.screen.index = next(i for i, row in enumerate(app.screen.options) if row[0] == "scout")
     press(app, "ENTER", "ENTER")
     assert app.screen.title == "Scout detached?" and not log
     press(app, "Y")

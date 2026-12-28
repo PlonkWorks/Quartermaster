@@ -23,6 +23,19 @@ def test_saved_recovery_drops_identity_and_raw_text_and_roundtrips():
     assert "private" not in str(clean) and "wlan2" not in str(clean)
 
 
+@pytest.mark.parametrize("phase", ["scan", "scan-trigger", "scan-completion", "scan-results", "private", []])
+def test_saved_scan_stage_is_whitelisted(phase):
+    source = state()
+    source["usb_stall_recovery"][0]["last_failure_phase"] = phase
+    clean = channel_priority_snapshot(source)
+    row = clean["usb_stall_recovery"][0]
+    if isinstance(phase, str) and phase.startswith("scan"):
+        assert row["last_failure_phase"] == phase
+    else:
+        assert "last_failure_phase" not in row
+    assert channel_priority_snapshot(clean) == clean
+
+
 @pytest.mark.parametrize("rows", [None, "raw text", {}, [{"state": []}], [{"state": "private"}], [{}] * 129])
 def test_malformed_recovery_rows_are_omitted(rows):
     assert usb_stall_snapshot({"usb_stall_recovery": rows}) == []
