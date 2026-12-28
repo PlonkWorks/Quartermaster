@@ -292,10 +292,11 @@ work, then establish fresh evidence before crediting a returning C5 or leaf.
 
 Flash the Scout only while detached from the CardputerZero and connected by
 its own USB data cable. Do not dual-power it. Preserve a verified backup of
-the current firmware and settings first. A hub test requires the separately
-built Scout board image containing the hub contribution, not an arbitrary
-C5 image or the unchanged upstream release. The host setup tool neither
-downloads nor flashes firmware.
+the current firmware and settings first. A hub test uses the reviewed official
+Scout Cap `v0.4.1` image described [above](#choose-the-matching-firmware), which
+already contains the native hub contribution. No separate extension build is
+required. Use the Scout board image; a generic C5 image is not a substitute.
+The host setup tool neither downloads nor flashes firmware.
 
 After the separate host migration and firmware installation are ready for
 testing, disconnect Scout USB, fit the cap with the CardputerZero fully off,
