@@ -71,7 +71,7 @@ def test_stream_keeps_record_order_fields_and_evidence_at_equal_signal():
 def test_snapshot_is_released_when_exhausted_or_cancelled(consume):
     scanner, snapshots, requests = scanner_for()
     seen = scanner.iter_scan()
-    assert requests == [{"byte_arrays": True}]
+    assert requests == [{"byte_arrays": True, "timeout": 4}]
     assert snapshots[-1]() is not None
     if consume == "all":
         assert len(list(seen)) == 2

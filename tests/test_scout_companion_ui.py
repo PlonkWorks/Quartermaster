@@ -179,7 +179,12 @@ def test_companion_usb_never_appears_as_a_bundled_firmware_update(rig, monkeypat
     monkeypatch.setattr(app.nodes, "known", lambda: [node])
     monkeypatch.setattr(app.nodes, "detected", lambda: [])
     assert not node_screens.old_firmware(node)
-    assert node_screens.flash_targets(app) == []
+    targets = node_screens.flash_targets(app)
+    if connected and board == "scout-c5":
+        assert len(targets) == 1 and targets[0]["profile"] == "scout-companion"
+        assert targets[0]["mode"] == "first" and "first install only" in targets[0]["detail"]
+    else:
+        assert targets == []
 
 
 @pytest.mark.parametrize("board,firmware,caps,profile", [

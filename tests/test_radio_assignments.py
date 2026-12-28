@@ -437,7 +437,7 @@ def test_bluetooth_reused_hci_name_is_not_read_or_reset_as_the_selected_radio():
 
 
 @pytest.mark.parametrize("explicit", [False, True])
-def test_only_explicit_bluetooth_assignments_open_and_close_a_private_discovery_connection(monkeypatch, explicit):
+def test_all_bluetooth_choices_open_and_close_their_own_private_discovery_connection(monkeypatch, explicit):
     events, calls = [], []
     bus = SimpleNamespace(get_object=lambda name, path: path, close=lambda: events.append("close"))
     manager = SimpleNamespace(GetManagedObjects=lambda **kwargs: {
@@ -452,7 +452,7 @@ def test_only_explicit_bluetooth_assignments_open_and_close_a_private_discovery_
     scanner = ble.BleScanner(adapters=lambda: [BLUETOOTH], assignments={BT_ID: "selected"} if explicit else {})
     scanner.open()
     scanner.close()
-    assert events == ([{"private": True}, "close"] if explicit else [{}])
+    assert events == [{"private": True}, "close"]
 
 
 @pytest.mark.parametrize("kind", ["wardrive", "recon"])

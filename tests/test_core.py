@@ -951,7 +951,7 @@ def test_advertisement_bytes_are_asked_for_as_byte_arrays_and_read_the_same():
     scanner.started, scanner.manager, scanner.adapter_path = True, Manager(), "/org/bluez/hci0"
     scanner.dbus = types.SimpleNamespace(exceptions=types.SimpleNamespace(DBusException=RuntimeError))
     found = scanner.scan()
-    assert asked == [{"byte_arrays": True}]
+    assert asked == [{"byte_arrays": True, "timeout": 4}]
     as_lists = dict(device, ManufacturerData={76: [2, 21, 1]}, ServiceData={"0000fef3-0000-1000-8000-00805f9b34fb": [9]})
     assert found == [ble.BleScanner._record(as_lists)]
     assert found[0]["manufacturer"] == {76: b"\x02\x15\x01"}
@@ -990,7 +990,8 @@ def test_bluetooth_discovery_that_blue_z_dropped_is_started_again_without_spinni
         def __init__(self, obj, name):
             pass
 
-        def GetManagedObjects(self, byte_arrays=False):
+        def GetManagedObjects(self, byte_arrays=False, *, timeout):
+            assert timeout == 4
             dev = {"Address": "AA:BB:CC:DD:EE:01", "AddressType": "random"}
             if state["discovering"]:
                 dev["RSSI"] = -60
@@ -1000,24 +1001,31 @@ def test_bluetooth_discovery_that_blue_z_dropped_is_started_again_without_spinni
                 objects["/org/bluez/hci0"] = {"org.bluez.Adapter1": adapter}
             return objects
 
-        def Get(self, *args):
+        def Get(self, *args, timeout):
+            assert timeout == 4
             return True
 
-        def Set(self, *args):
-            pass
+        def Set(self, *args, timeout):
+            assert timeout == 4
 
-        def SetDiscoveryFilter(self, value):
-            pass
+        def SetDiscoveryFilter(self, value, *, timeout):
+            assert timeout == 4
 
-        def StartDiscovery(self):
+        def StartDiscovery(self, *, timeout):
+            assert timeout == 4
             state["starts"] += 1
             state["discovering"] = state["adapter"] and state.get("works", True)
 
-        def StopDiscovery(self):
+        def StopDiscovery(self, *, timeout):
+            assert timeout == 3
             state["discovering"] = False
 
+    def system_bus(*, private):
+        assert private is True
+        return types.SimpleNamespace(get_object=lambda *args: object(), close=lambda: None)
+
     fake = types.ModuleType("dbus")
-    fake.SystemBus = lambda: types.SimpleNamespace(get_object=lambda *args: object())
+    fake.SystemBus = system_bus
     fake.Interface, fake.Boolean, fake.String = Iface, bool, str
     fake.exceptions = types.SimpleNamespace(DBusException=DBusException)
     monkeypatch.setitem(sys.modules, "dbus", fake)

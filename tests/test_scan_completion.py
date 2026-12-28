@@ -179,7 +179,37 @@ def test_unrelated_event_storm_cannot_extend_deadline():
     with pytest.raises(OSError) as caught:
         opened.wait(7, 1)
     assert caught.value.errno == errno.ETIMEDOUT
-    assert clock.now == 1 and len(sock.packets) == 96
+    # At the deadline only an already queued, bounded nonblocking tail is read.
+    assert clock.now == 1.25 and len(sock.packets) == 95
+    assert sock.timeout == 1
+
+
+@pytest.mark.parametrize("command,expected", [(34, True), (35, False)])
+def test_descheduled_wait_reads_real_matching_terminal_already_queued(command, expected):
+    opened, sock, _ = collector([terminal(8), terminal(7, command)])
+    ticks = iter([0.0, 21.0])
+    opened.clock = lambda: next(ticks, 21.0)
+    assert opened.wait(7, 20) is expected
+    assert not sock.packets and sock.timeout == 1
+
+
+def test_descheduled_wait_without_matching_queued_terminal_still_times_out():
+    opened, sock, _ = collector([terminal(8)])
+    ticks = iter([0.0, 21.0])
+    opened.clock = lambda: next(ticks, 21.0)
+    with pytest.raises(OSError) as caught:
+        opened.wait(7, 20)
+    assert caught.value.errno == errno.ETIMEDOUT
+    assert not sock.packets and sock.timeout == 1
+
+
+def test_descheduled_wait_does_not_accept_truncated_completion():
+    opened, sock, _ = collector([(terminal(7), [], socket.MSG_TRUNC, (0, 0))])
+    ticks = iter([0.0, 21.0])
+    opened.clock = lambda: next(ticks, 21.0)
+    with pytest.raises(OSError) as caught:
+        opened.wait(7, 20)
+    assert caught.value.errno == errno.ENOBUFS and sock.timeout == 1
 
 
 def test_discard_removes_old_terminal_events_before_next_trigger():

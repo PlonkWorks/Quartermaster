@@ -146,6 +146,16 @@ def test_failure_record_is_whitelisted_and_does_not_export_original_text(exc, ca
     assert ms.failure_record(exc, "private-phase")["phase"] == "request"
 
 
+@pytest.mark.parametrize("stage", ["trigger", "completion", "results"])
+def test_known_helper_scan_timeouts_retain_only_their_fixed_stage(stage):
+    message = "exclusive scan %s timed out" % stage
+    expected = {"phase": "scan-" + stage, "category": "timeout"}
+    assert ms.failure_record(HelperError(message), "scan") == expected
+    assert ms.checked_failure(dict(expected, detail="private file")) == expected
+    assert ms.failure_record(HelperError(message + " private detail"), "scan") == {
+        "phase": "scan", "category": "timeout"}
+
+
 @pytest.mark.parametrize("value", [None, [], "private", {"phase": [], "category": "busy"},
                                     {"phase": "scan", "category": {}},
                                     {"phase": "private", "category": "busy"},
