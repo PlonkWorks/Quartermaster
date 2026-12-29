@@ -237,7 +237,7 @@ BLE and legacy relay timing remains unknown on that route. Counts may therefore 
 See [FLOW behavior and limits](../Scout-GPIO-Flow.md) before relying on a new configuration.
 
 The [Scout guide](../Scout-Cap.md) includes PINGEQUA credit, separate C5/GPS contacts, USB recovery and firmware
-choices. GPIO light and Identify controls are hidden for Scout. Do not select **Stamp C5 node** or change the
+choices. GPIO light and Identify controls are hidden for Scout. Do not select **C5 Serial** or change the
 working GPS baud to match the C5. If a verified flash does not restart the detached cap, unplug USB for five
 seconds and reconnect. Keep it detached for USB use; power the host fully off and unplug Scout USB before
 reseating. [Disable the host setup](../Scout-GPIO-Flow.md#updates-and-disabling-the-host-setup) to restore its
@@ -247,13 +247,13 @@ saved boot configuration; this does not restore a different firmware image on th
 
 The [CardConverter V2 integration plan](cardconverter-v2.md) covers the separate JustCallMeKoko C5 Flipper adapter target. Its UART routing and accessory profile are still under review; the Stamp-C5 option below does not establish converter compatibility.
 
-A Stamp-C5 can also be wired to the top port of the CardputerZero instead of USB, the way Evil-M5 wires its C5 slave: Stamp-C5 **G6** to the Cardputer's **TX** (G14), **G7** to its **RX** (G15), **5V** to **5V** and **GND** to **GND**. It needs node firmware 1.3.0 or newer. Flash it first over its USB-C port, then wire it.
+A Stamp-C5 with the supported native Quartermaster UART firmware can use the CardputerZero top port instead of USB. The matched profile uses Stamp **G6 RX** to host **G14 TX**, Stamp **G7 TX** to host **G15 RX**, and verified power and ground connections. Flash the matching firmware over detached USB first. Other firmware or a direct-fit board can use different pins; the Stamp's shape alone does not establish electrical compatibility.
 
-1. Set **Settings > Top port TX/RX** to **Stamp C5 node**. Quartermaster switches on the 5 V of the top port and talks to the Stamp-C5 at 115200 baud.
-2. It shows up as **New node found**, like a node on USB. Press **OK** to add it. Its screen says **on the top port**.
+1. Open **Settings > Top connector** and select **C5 Serial**. Read the confirmation, quit Quartermaster, power off and fit the verified wiring. USB board routing is a separate choice and may be staged for the same power cycle. Follow the [Top connector guide](top-connector.md) before changing hardware.
+2. After the next boot, Quartermaster checks the native Stamp profile at **115200 baud, 8N1**. A matching device shows up as **New node found**, like a node on USB. Press **OK** to add it. Its screen says **on the top port**.
 3. To use it as the bridge to a cluster of wireless ESP32 nodes over ESP-NOW, open it in **Node > My nodes** and choose **Role > Hub**, then add the wireless nodes as in [Wireless nodes](#wireless-nodes).
 
-The top port shares its UART with the Cap and the Grove port, so while it is set to **Stamp C5 node** a GPS on the cap or the Grove port is not used. A USB GPS works as before. Its firmware is updated over its USB-C port, not over the top port. The top port is slower than USB, so a busy cluster can report sightings later. Buffers are finite: sustained traffic can drop observations, which the node counts in its status reports.
+The top UART shares its pins with Cap/Grove GPS. An explicit UART GPS preference blocks C5 Serial; Quartermaster does not silently change that preference. Auto GPS searches exclude the UART while C5 Serial owns it, and a USB GPS remains eligible. Scout GPIO and C5 Serial are separate supported setups. Firmware updates use detached USB, not the top port. UART is slower than native USB: sustained cluster traffic can exceed its finite buffers and drop observations, which the node counts in its status reports.
 
 ## Wireless nodes
 

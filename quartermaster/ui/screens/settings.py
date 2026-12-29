@@ -60,6 +60,12 @@ class Settings(Screen, ListMixin):
             self.items.append((None, section, None, ""))
             if not diy:
                 for entry in entries:
+                    if cardputer is True and entry[0] == "top_usb":
+                        self.items.append(("top_connector", ui_message("Top connector"), None,
+                                           ui_message("USB board, Scout GPIO and C5 Serial. Power off before changing hardware.")))
+                        continue
+                    if cardputer is True and entry[0] == "top_port":
+                        continue  # UART control lives on the same connector page.
                     self.items.append(entry)
                     if cardputer is True and entry[0] == "top_board_status":
                         self.items.append(("scout_status", ui_message("Scout Cap status"), None,
@@ -88,6 +94,9 @@ class Settings(Screen, ListMixin):
 
     @staticmethod
     def value(app, key):
+        if key == "top_connector":
+            from quartermaster.ui.top_connector import setting_word
+            return setting_word(app)
         if getattr(app, "companion_top_reserved", False) and key in ("top_usb", "top_board", "top_module"):
             return ui_message("Paused")
         if app.cfg.get("deep_scan") == "debug" and key in Settings.DEBUG_OVERRIDES:
@@ -249,6 +258,9 @@ class Settings(Screen, ListMixin):
             if getattr(app, "cardputer", False) is True:
                 from quartermaster.ui.scout_gpio import open_scout
                 open_scout(app)
+        elif name == "top_connector" and getattr(app, "cardputer", False) is True:
+            from quartermaster.ui.top_connector import TopConnector
+            app.push(TopConnector())
         elif name == "top_board_status":
             from quartermaster.ui.screens.topboard import TopBoardStatus
             app.push(TopBoardStatus())

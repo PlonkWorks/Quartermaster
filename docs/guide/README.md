@@ -1,6 +1,8 @@
 # Quartermaster user guide
 
-This guide covers Quartermaster 1.5.15 on the M5Stack CardputerZero and the shared application features. The update improves automatic Bluetooth discovery recovery, scan-failure reporting, custom-alert handling and channel coverage status. CardputerZero also gains a clearly identified Scout Companion firmware choice and actionable connection messages. [Controlled channel assignments](channel-priority.md) retain capability and selected-band limits while internal Wi-Fi continues scanning independently. Saved settings, Monitor selection, GPS and recording rules are preserved. See the [changelog](../../CHANGELOG.md) for validation and hardware limits.
+This guide covers Quartermaster 1.5.16~rc1 on the M5Stack CardputerZero and the shared application features. The update improves automatic Bluetooth discovery recovery, scan-failure reporting, custom-alert handling and channel coverage status. CardputerZero also gains a clearly identified Scout Companion firmware choice and actionable connection messages. [Controlled channel assignments](channel-priority.md) retain capability and selected-band limits while internal Wi-Fi continues scanning independently. Saved settings, Monitor selection, GPS and recording rules are preserved. See the [changelog](../../CHANGELOG.md) for validation and hardware limits.
+
+The **1.5.16~rc1 candidate** adds a visible [Top connector](top-connector.md) page and additional bounded Scout recovery. Installation links still refer to the published 1.5.15 packages.
 
 Saved preferences, including Monitor On/Off, are preserved; Auto and Monitor Off remain the defaults for a new installation. Long-drive hardware acceptance is still required. Interface translations and the native HackRF receiver retain their separate acceptance limits. The [HackRF host-tools guide](hackrf-host-tools.md) covers One and Pro setup. The [Scout GPIO guide](../Scout-GPIO-Flow.md) covers the existing FLOW2 path. The separate [Pingequa Companion path](../Scout-Companion.md) includes Python SYNC-2W v4 support and source for an explicitly built, verified native worker; migration remains experimental and explicit.
 
@@ -27,6 +29,7 @@ A few words used everywhere in this guide:
 
 ## Everything else
 
+- [Top connector](top-connector.md): USB board, GPIO accessories, Scout GPIO and C5 Serial on CardputerZero.
 - [Settings](settings.md): every setting, what it does and its default, and the four themes.
 - [Languages](languages.md): separate packs, regional Chinese variants, text rendering, English fallback and translation review.
 - [Wi-Fi adapters](wifi-adapters.md): which ones work, 6 GHz, "driver CD" adapters and firmware.

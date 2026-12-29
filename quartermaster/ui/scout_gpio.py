@@ -205,7 +205,8 @@ def companion_host_status(app):
 
 def companion_ready_to_enable(app):
     """True when BCM7 is released on CardputerZero, no top_board owns the header, and Companion is not yet enabled."""
-    if getattr(getattr(app, "top_board", None), "active", False) or \
+    from quartermaster.nodes.scout_route import gpio_allowed
+    if not gpio_allowed(app) or getattr(getattr(app, "top_board", None), "active", False) or \
             app.cfg.get("top_board", "standard") != "standard":
         return False
     return supported(app) and getattr(app, "_scout_profile", None) is None and companion_host_status(app)[0] is True
@@ -248,7 +249,8 @@ def companion_setup_reason(app):
 
 def prepared(app):
     """Passive, cached host setup check; it never proves that a cap is seated."""
-    if not supported(app):
+    from quartermaster.nodes.scout_route import gpio_allowed
+    if not supported(app) or not gpio_allowed(app):
         return False
     from quartermaster.nodes.scout_companion import CompanionProfile
     profile = getattr(app, "_scout_profile", None)
@@ -418,6 +420,9 @@ def open_gpio(app):
 def blocked(app, own_worker=None, *, recovery=False, allow_preempt_auto=False):
     if not supported(app):
         return ui_message("CardputerZero only")
+    from quartermaster.nodes.scout_route import gpio_allowed
+    if not gpio_allowed(app):
+        return ui_message("Choose Scout GPIO in Top connector settings first.")
     if recovery_busy(app):
         return ui_message("Scout recovery is automatic. GPS and other radios are unchanged.")
     auto_worker = getattr(app, "_scout_auto_worker", None) if allow_preempt_auto else None

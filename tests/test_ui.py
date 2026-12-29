@@ -3699,21 +3699,19 @@ def test_a_newer_install_ends_the_run_for_a_restart_only_when_nothing_is_recordi
     assert not app.running and app.restart_for == "9.9.9"
 
 
-def test_the_top_port_set_for_a_stamp_c5_takes_the_uart_from_a_cap_or_grove_gps(tmp_path):
+def test_c5_serial_cannot_replace_explicit_cap_or_grove_gps(tmp_path):
     app = make_app(tmp_path, gps_source="/dev/ttyS0")
+    before = dict(app.cfg)
+    source = app.gps.mode
     app.change("top_port", "node")
-    assert app.cfg["gps_source"] == "auto" and app.gps.mode == "auto" and app.nodes.top_on
-    assert config.load(tmp_path / "config.json")["top_port"] == "node"
-    app.change("gps_source", "/dev/ttyS0")
-    assert app.cfg["top_port"] == "gps" and not app.nodes.top_on
-    assert config.load(tmp_path / "config.json")["top_port"] == "gps"
+    assert app.cfg == before and app.gps.mode == source and not app.nodes.top_on
+    assert "UART GPS is selected" in app.toast_text
 
 
 def test_the_top_port_setting_is_only_on_the_cardputer(tmp_path):
-    keys = [item[0] for item in screens.Settings().items]
-    assert "top_port" in keys and "top_usb" in keys
-    assert "top_port" in keys and "top_port" not in [item[0] for item in screens.Settings(diy=True).items]
-    assert "top_usb" not in [item[0] for item in screens.Settings(diy=True).items]
+    keys = [item[0] for item in screens.Settings(cardputer=True).items]
+    assert "top_connector" in keys and "top_port" not in keys and "top_usb" not in keys
+    assert not {"top_connector", "top_port", "top_usb"} & {item[0] for item in screens.Settings(diy=True).items}
 
 
 def test_top_port_usb_turns_the_pins_into_a_usb_port_with_5v_and_back(tmp_path, monkeypatch):

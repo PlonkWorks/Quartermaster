@@ -343,6 +343,8 @@ def _backup(path):
 def load(path=PATH):
     """The settings. For a damaged file, those of the backup or the defaults, and "config_restored" says which."""
     cfg = dict(DEFAULTS, country_set=False, adsb_set=False, scout_companion_enabled=False,
+               top_connector_mode="auto", top_connector_previous="auto", top_connector_after_boot="",
+               top_connector_uart_previous="gps", top_connector_uart_after_boot="",
                drive_alert_sounds=default_sounds(), jcmk_core="",
                radio_assignments={})
     cfg.update(default_lists())
@@ -438,6 +440,20 @@ def load(path=PATH):
     cfg["country_set"] = data.get("country_set") is True and "country" in data
     cfg["adsb_set"] = data.get("adsb_set") is True
     cfg["scout_companion_enabled"] = data.get("scout_companion_enabled") is True
+    for key in ("top_connector_mode", "top_connector_previous"):
+        value = data.get(key)
+        if type(value) is str and value in ("auto", "usb", "gpio", "scout"):
+            cfg[key] = value
+    value = data.get("top_connector_after_boot")
+    if type(value) is str and re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", value):
+        cfg["top_connector_after_boot"] = value
+    value = data.get("top_connector_uart_after_boot")
+    if type(value) is str and re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", value):
+        cfg["top_connector_uart_after_boot"] = value
+    elif value:
+        cfg["top_connector_uart_after_boot"] = "invalid"
+    if data.get("top_connector_uart_previous") in ("gps", "node"):
+        cfg["top_connector_uart_previous"] = data["top_connector_uart_previous"]
     if cfg["adsb"] is False and not cfg["adsb_set"]:
         cfg["adsb"] = "auto"
     cfg["nodes"] = node_entries(data.get("nodes"))
@@ -469,7 +485,9 @@ def save(cfg, path=PATH):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     keys = list(DEFAULTS) + list(LISTS) + ["drive_alert_sounds", "cluster_key", "country_set", "adsb_set",
-                                           "scout_companion_enabled", "wardrift_reporter", "wardrift_sequence",
+                                           "scout_companion_enabled", "top_connector_mode", "top_connector_previous",
+                                           "top_connector_after_boot", "top_connector_uart_previous",
+                                           "top_connector_uart_after_boot", "wardrift_reporter", "wardrift_sequence",
                                            "jcmk_core", "radio_assignments"]
     old = _read(path)
     if old:

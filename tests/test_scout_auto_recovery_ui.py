@@ -30,7 +30,7 @@ def rig(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("state,label", [("waiting", "Waiting for lease"), ("recovering", "Reconnecting…")])
-def test_progress_uses_one_saved_row_and_opens_status_without_connecting(rig, drawn, state, label):
+def test_progress_uses_one_saved_row_and_opens_status_without_connecting(rig, drawn, monkeypatch, state, label):
     app, rig, snapshot = rig
     snapshot["state"] = state
     before, gps, ports = deepcopy(app.cfg), app.gps.snapshot(), len(rig.bus.ports)
@@ -46,9 +46,15 @@ def test_progress_uses_one_saved_row_and_opens_status_without_connecting(rig, dr
     press(app, "ENTER")
     assert isinstance(app.screen, scout_link.ScoutLink)
     assert label in screen_text(app, drawn)
-    assert app.screen.hints(app) == [("Esc", "Back")]
+    assert app.screen.hints(app) == [("T", "Top connector"), ("Esc", "Back")]
     press(app, "ENTER")
     assert app.screen.worker is None
+    from quartermaster.ui.top_connector import TopConnector
+    monkeypatch.setattr(TopConnector, "prerequisites", lambda *_: (False, "", "unknown"))
+    press(app, "T")
+    assert isinstance(app.screen, TopConnector)
+    press(app, "ENTER")
+    assert isinstance(app.screen, TopConnector)  # Viewing is allowed; changing an active owner is not.
     assert app.cfg == before and app.gps.snapshot() == gps and len(rig.bus.ports) == ports
 
 

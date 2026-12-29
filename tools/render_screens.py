@@ -730,6 +730,44 @@ def scout_managed_pages(app, shot):
         app._scout_profile, app._scout_gpio_presence = profile, presence
 
 
+def top_connector_pages(app, shot):
+    """Fixed connector examples; no host probes, writes or saved preferences."""
+    if not app.cardputer:
+        return
+    from unittest.mock import patch
+    from quartermaster.ui import top_connector
+
+    depth, cfg = len(app.stack), dict(app.cfg)
+    names = ("_top_connector_effective", "_top_connector_boot", "_top_connector_fault",
+             "_top_serial_enabled", "companion_top_reserved")
+    previous = {name: getattr(app, name) for name in names}
+    boot = "12345678-1234-1234-1234-123456789012"
+    try:
+        app.cfg.update(top_connector_mode="scout", top_connector_previous="scout", top_connector_after_boot=boot,
+                       top_port="gps", top_connector_uart_previous="gps", top_connector_uart_after_boot="")
+        app._top_connector_effective, app._top_connector_boot = "scout", boot
+        app._top_connector_fault, app._top_serial_enabled = False, False
+        app.companion_top_reserved = True
+        with patch.object(top_connector.TopConnector, "prerequisites", return_value=(True, "", "gpio")), \
+                patch.object(top_connector, "busy_reason", return_value=""):
+            page = top_connector.TopConnector()
+            page.index = 2
+            app.push(page)
+            shot("top-connector")
+            app.cfg.update(top_connector_mode="usb", top_port="node", top_connector_uart_after_boot=boot)
+            page.index = 0
+            shot("top-connector-pending")
+            press(app, "ENTER")
+            shot("top-connector-confirm")
+    finally:
+        while len(app.stack) > depth:
+            app.pop()
+        app.cfg.clear()
+        app.cfg.update(cfg)
+        for name, value in previous.items():
+            setattr(app, name, value)
+
+
 def plug_in_nodes(app, root):
     """One node in the settings that scans, and one just plugged in."""
     bus, nodes = app.bus, app.nodes
@@ -1492,6 +1530,7 @@ def tour(app, root, shot):
     press(app, "ESC", "S")
     shot("settings")
     performance_screens(app, shot)
+    top_connector_pages(app, shot)
     from quartermaster.system.topboard import TopBoard
     from quartermaster.ui.screens.topboard import TopBoardStatus
     previous_board = app.top_board

@@ -900,7 +900,7 @@ def test_scout_link_surfaces_explicit_manager_rejections_instead_of_generic_fall
     assert needle in text
 
 
-def test_handheld_disable_companion_persists_false_disconnects_and_respects_root_marker(tmp_path, monkeypatch):
+def test_legacy_disable_api_keeps_marker_busy_and_save_rollback_guards(tmp_path, monkeypatch):
     monkeypatch.setattr(hardware, "_marks", {})
     monkeypatch.setattr(hardware, "_held", {})
     monkeypatch.setattr(scout_gpio.scout_gpio, "configured", lambda **_: False)
@@ -915,6 +915,7 @@ def test_handheld_disable_companion_persists_false_disconnects_and_respects_root
     assert scout_gpio.companion_can_disable(app) is False
     assert ("D", "Disable") not in scout_link.ScoutLink().hints(app)
     assert ("D", "Disable") not in scout_link.ScoutLinkStatus(ONE).hints(app)
+    assert ("T", "Top connector") in scout_link.ScoutLinkStatus(ONE).hints(app)
     assert app.disable_scout_companion() is False
     assert app.cfg["scout_companion_enabled"] is True
 
@@ -922,8 +923,9 @@ def test_handheld_disable_companion_persists_false_disconnects_and_respects_root
     monkeypatch.setattr(scout_companion_profile, "read", lambda *a, **k: None)
     app._scout_companion_marker = None
     assert scout_gpio.companion_can_disable(app) is True
-    assert ("D", "Disable") in scout_link.ScoutLink().hints(app)
-    assert ("D", "Disable") in scout_link.ScoutLinkStatus(ONE).hints(app)
+    assert ("D", "Disable") not in scout_link.ScoutLink().hints(app)
+    assert ("D", "Disable") not in scout_link.ScoutLinkStatus(ONE).hints(app)
+    assert ("T", "Top connector") in scout_link.ScoutLink().hints(app)
 
     # Active recording blocks disable.
     monkeypatch.setattr(type(app), "wardriving", property(lambda self: True))
@@ -944,26 +946,60 @@ def test_handheld_disable_companion_persists_false_disconnects_and_respects_root
     assert app.nodes.scout_top_connected() is True
     monkeypatch.setattr(app, "save", orig_save)
 
-    # Cancel in Confirm dialog keeps Companion enabled and connected.
-    app.push(scout_link.ScoutLinkStatus(ONE))
-    press(app, "D")
-    assert isinstance(app.screen, screens.Confirm)
-    press(app, "ENTER")  # default choice 0 = Cancel
-    assert app.nodes.scout_top_connected() is True
-    assert app.cfg["scout_companion_enabled"] is True
-
-    # Confirm Disable via ScoutLinkStatus ('D' -> 'RIGHT' -> 'ENTER').
-    press(app, "D")
-    assert isinstance(app.screen, screens.Confirm)
-    press(app, "RIGHT")
-    press(app, "ENTER")
-
+    # The legacy API remains covered, but the UI no longer exposes a hot-disable shortcut.
+    assert app.disable_scout_companion() is True
     assert app.nodes.scout_top_connected() is False
     assert app.cfg["scout_companion_enabled"] is False
     assert config.load(tmp_path / "config.json")["scout_companion_enabled"] is False
     assert app._scout_profile is None
     assert not isinstance(app.screen, scout_link.ScoutLinkStatus)
     assert "disabled" in str(app.toast_text).lower()
+
+
+def test_visible_connector_request_preserves_live_scout_and_protected_approval(tmp_path, monkeypatch):
+    from quartermaster.nodes import scout_route
+    from quartermaster.ui.top_connector import TopConnector
+    from tests.test_scout_route import BOOT, NEXT
+    monkeypatch.setattr(hardware, "_marks", {})
+    monkeypatch.setattr(hardware, "_held", {})
+    monkeypatch.setattr(scout_route, "boot_id", lambda *_: BOOT)
+    monkeypatch.setattr(scout_route, "legacy_present", lambda *_: False)
+    monkeypatch.setattr(TopConnector, "prerequisites", lambda *_: (True, "", "gpio"))
+    marker = dict(scout_companion_profile.PROFILE)
+    monkeypatch.setattr(scout_companion_profile, "read", lambda *a, **k: dict(marker))
+    app, _ = app_with_nodes(tmp_path)
+    app._scout_profile = scout_companion.CompanionProfile(accepted=True, require_obsclock=True)
+    app._top_connector_effective = "scout"
+    app.cfg["scout_companion_enabled"] = True
+    app.reserve_companion_top()
+    transport = _FakeCompanionTransport(ONE)
+    real = _real_connector(transport, cardputer=True, enabled=True, profile=app._scout_profile, scan_band="5")
+    assert app.nodes._connect_scout(real) == ONE
+    press(app)  # Publish pending cached node callbacks before taking the comparison snapshot.
+    before, gps = deepcopy(app.cfg), app.gps.snapshot()
+    try:
+        app.push(scout_link.ScoutLinkStatus(ONE))
+        press(app, "D")
+        assert isinstance(app.screen, scout_link.ScoutLinkStatus)
+        press(app, "T")
+        assert isinstance(app.screen, TopConnector)
+        press(app, "ENTER")
+        assert isinstance(app.screen, screens.Confirm)
+        press(app, "ENTER")  # Cancel keeps the connected session and preferences.
+        assert app.cfg == before and app.nodes.scout_top_connected()
+        press(app, "ENTER", "RIGHT", "ENTER")
+        assert app.cfg["top_connector_mode"] == "usb"
+        assert config.load(tmp_path / "config.json")["top_connector_mode"] == "usb"
+        assert app.cfg["scout_companion_enabled"] is True and app.nodes.scout_top_connected()
+        assert scout_route.effective(app.cfg, boot=BOOT) == "scout"
+        assert scout_route.effective(app.cfg, boot=NEXT) == "usb"
+        assert app._scout_profile is not None and app.gps.snapshot() == gps
+        assert scout_companion_profile.read() == marker
+        for key, value in before.items():
+            if not key.startswith("top_connector_"):
+                assert app.cfg[key] == value
+    finally:
+        app.nodes.stop()
 
 
 def test_scout_cap_doc_reflects_v041_and_dual_rail_evidence():

@@ -11,6 +11,7 @@ This guide is for the DIY version of Quartermaster, which runs on a Raspberry Pi
 To build one, you need a Raspberry Pi, one of the two Waveshare joystick HATs that Raspyjack uses, and a GPS. Quartermaster installs on Raspberry Pi OS. If you already use Raspyjack, you can keep its SD card as it is and put Quartermaster on a second card. Then you switch between the two by changing the card.
 
 Scout Cap connection checks and firmware are specific to CardputerZero and are omitted from the DIY package.
+The candidate Top connector menu and C5 Serial header selection are also CardputerZero-only; the DIY display and hardware paths are unchanged.
 The standard ESP32 node options remain available on the DIY platforms.
 
 In this guide:

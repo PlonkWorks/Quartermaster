@@ -548,6 +548,7 @@ class NodeDetail(Screen, ListMixin):
             "hub": ui_message("Scanner scans devices. Hub links nodes and does not scan."),
             "pair": ui_message("Add a wireless node through this hub."),
             "transport": ui_message("Queue pressure and record timing on the top-connector link."),
+            "connector": ui_message("USB board") + " / " + ui_message("Scout GPIO") + " / C5 Serial",
             "connect": ui_message("Choose Connect C5 on its page. Settings stay saved."),
             "scout-check": ui_message("Check factory firmware. This does not start scanning."),
             "update": ui_message("Writes the firmware that came with Quartermaster. Settings stay."),
@@ -579,11 +580,13 @@ class NodeDetail(Screen, ListMixin):
             elif saved_gpio_available(app, node):
                 actions.insert(0, ("connect", ui_message("Connection status"), ui_message("Recovery")) if recovery_required(app, node) else
                                   ("connect", ui_message("Connect C5"), ui_message("Top connector")) if reconnect_available(app, node)
-                                  else ("scout-check", ui_message("Top connector"), ui_message("Check")))
+                                  else ("scout-check", ui_message("Scout Cap status"), ui_message("Check")))
         if not node["wireless"] and (node["hub"] or "espnow" in node["capabilities"]):
             actions.append(("hub", ui_message("Role"), ui_message("Hub") if node["hub"] else ui_message("Scanner")))
         if node["hub"] and node["hub_ready"]:
             actions.append(("pair", ui_message("Add a wireless node"), ""))
+        if (app is None or getattr(app, "cardputer", False) is True) and node.get("board") == "scout-c5":
+            actions.append(("connector", ui_message("Top connector"), ui_message("Open")))
         if node.get("transport", "").startswith("scout-gpio-"):
             actions.append(("transport", ui_message("GPIO link"), ui_message("Status")))
         if not node["hub"] and not foreign(node):
@@ -755,6 +758,10 @@ class NodeDetail(Screen, ListMixin):
             if key == "ENTER":
                 from quartermaster.ui.scout_link import ScoutLinkStatus
                 app.push(ScoutLinkStatus(node_id))
+        elif action == "connector":
+            if key == "ENTER":
+                from quartermaster.ui.top_connector import TopConnector
+                app.push(TopConnector(node_id))
         elif key != "ENTER":
             return True
         elif action == "name":

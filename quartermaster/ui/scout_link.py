@@ -44,7 +44,8 @@ _EXPLICIT_ERRORS = frozenset((
 
 def available(app):
     profile = getattr(app, "_scout_profile", None)
-    if not scout_gpio.supported(app):
+    from quartermaster.nodes.scout_route import gpio_allowed
+    if not scout_gpio.supported(app) or not gpio_allowed(app):
         return False
     if type(profile) is CompanionProfile:
         return CompanionConnector(cardputer=True, enabled=True, profile=profile).available()
@@ -75,21 +76,11 @@ def _format_error(error):
     return node_status(scout_gpio.scout_error(error))
 
 
-def _prompt_disable(app):
-    if not scout_gpio.companion_can_disable(app) or not hasattr(app, "disable_scout_companion"):
+def _open_connector(app):
+    if getattr(app, "cardputer", False) is not True:
         return False
-
-    def confirm_disable():
-        if app.disable_scout_companion() and isinstance(app.screen, (ScoutLink, ScoutLinkStatus)):
-            app.pop()
-
-    app.confirm(
-        ui_message("Disable Scout Companion?"),
-        ui_message("Stop automatic top-connector connection. Restart Quartermaster to restore top-port accessories."),
-        ui_message("Disable"),
-        confirm_disable,
-        danger=True,
-    )
+    from quartermaster.ui.top_connector import TopConnector
+    app.push(TopConnector())
     return True
 
 
@@ -108,19 +99,18 @@ class ScoutLink(Screen):
         if self.worker:
             return [("Esc", ui_message("Cancel"))]
         recovery = scout_gpio.recovery_required(app)
-        disable = [("D", ui_message("Disable"))] if scout_gpio.companion_can_disable(app) and \
-            not scout_gpio.recovery_busy(app) else []
+        connector = [("T", ui_message("Top connector"))] if getattr(app, "cardputer", False) is True else []
         if available(app) and not scout_gpio.blocked(app, recovery=recovery, allow_preempt_auto=True):
-            return [("OK", ui_message("Recover C5") if recovery else ui_message("Connect C5")), *disable,
+            return [("OK", ui_message("Recover C5") if recovery else ui_message("Connect C5")), *connector,
                     ("Esc", ui_message("Back"))]
-        return [*disable, *super().hints(app)]
+        return [*connector, *super().hints(app)]
 
     def handle(self, key, app):
         if key == "ENTER" and not key.repeat:
             self.start(app)
             return True
-        if key == "D" and not key.repeat and not self.worker and not scout_gpio.recovery_busy(app):
-            if _prompt_disable(app):
+        if key == "T" and not key.repeat and not self.worker:
+            if _open_connector(app):
                 return True
         return super().handle(key, app)
 
@@ -277,13 +267,13 @@ class ScoutLinkStatus(Screen):
         self.node_id = node_id
 
     def hints(self, app):
-        if scout_gpio.companion_can_disable(app) and not scout_gpio.recovery_busy(app):
-            return [("D", ui_message("Disable")), ("Esc", ui_message("Back"))]
+        if getattr(app, "cardputer", False) is True:
+            return [("T", ui_message("Top connector")), ("Esc", ui_message("Back"))]
         return super().hints(app)
 
     def handle(self, key, app):
-        if key == "D" and not key.repeat and not scout_gpio.recovery_busy(app):
-            if _prompt_disable(app):
+        if key == "T" and not key.repeat:
+            if _open_connector(app):
                 return True
         return super().handle(key, app)
 

@@ -195,7 +195,7 @@ The [manufacturer's pin table](https://www.pingequa.com/products/cardputer-adv-s
 | GPS UART | Independent GNSS connection | 12 and 14 | BCM14/15, existing host GPS configuration |
 
 Factory identification uses 115200 baud. The tested FLOW exp.3 image uses 38400 baud. Both use the same C5
-contacts, independently of the GPS UART. Selecting **Stamp C5 node** does not provide the Scout connection
+contacts, independently of the GPS UART. Selecting **C5 Serial** in the [Top connector menu](guide/top-connector.md) does not provide the Scout connection
 and can take the working GPS UART away. Reserve BCM7/22 for Scout; do not load another GPIO accessory or
 SPI CE1 function that claims those pins at the same time.
 

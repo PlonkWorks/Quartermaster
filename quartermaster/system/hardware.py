@@ -13,6 +13,7 @@ from pathlib import Path
 import platform
 import re
 import shutil
+import stat
 import subprocess
 import threading
 import time
@@ -352,9 +353,11 @@ def hold_port(path, owner):
         return True
 
 
-def let_go_port(path, owner):
+def let_go_port(path, owner, *, forget=None):
     real = _real(path)
     with _ports_lock:
+        if forget is not None and _held.get(real) in (None, owner) and _marks.get(real) == forget:
+            _marks.pop(real, None)
         if _held.get(real) == owner:
             del _held[real]
 
@@ -425,6 +428,32 @@ def top_port(dev=Path("/dev"), power=TOP_PORT_POWER):
     if not Path(power).exists():
         return None
     return cardputer_uart(dev)
+
+
+def node_top_port(dev=Path("/dev"), power=TOP_PORT_POWER, cmdline=Path("/proc/cmdline"),
+                  consoles=Path("/sys/class/tty/console/active")):
+    """Passively validate the standard Stamp UART before the node layer opens it.
+
+    UART TX/RX are independent of the header USB switch. This neither changes
+    that switch nor opens a serial port. Unknown console state fails closed.
+    Expansion boards with different wiring retain their own guarded profiles.
+    """
+    port = top_port(dev, power)
+    try:
+        real = Path(port) if port else None
+        if real is None or not re.fullmatch(r"tty(?:AMA|S)\d+", real.name) or \
+                not stat.S_ISCHR(real.stat().st_mode):
+            return None
+        active = consoles.read_text().split()
+        active += [word.partition("=")[2].split(",")[0]
+                   for word in cmdline.read_text().split() if word.startswith("console=")]
+        aliases = {"serial0", real.name, str(real)}
+        if any(name in aliases or _real(Path(dev) / name) == str(real) for name in active):
+            return None
+    except (OSError, ValueError, TypeError):
+        return None
+    return str(real)
+
 
 
 def set_top_usb(on, switch=TOP_USB, power=TOP_PORT_POWER):

@@ -570,6 +570,12 @@ class NodeLink:
             if rider._batch_at is not None and now - rider._batch_at >= BATCH_SECONDS:
                 rider._flush()
         if now - self.heard >= SILENT_SECONDS:
+            if not data and not self.closed and self.ready and self.transport == "scout-gpio-sync2w-v1" and \
+                    getattr(self, "companion_profile", None) is not None and \
+                    (self.hello or {}).get("protocol") == PROTOCOL:
+                # Only this verified empty-read liveness deadline is retryable.
+                # Other SILENT closures retain their existing refusal behavior.
+                self._scout_liveness_expired = True
             self._close(SILENT)
             return False
         self._timing_tick(now)
@@ -902,7 +908,7 @@ class NodeManager:
 
     def __init__(self, cfg=None, serial_factory=None, sys_tty=hardware.SYS_TTY, dev=Path("/dev"),
                  by_id=hardware.BY_ID, clock=time.monotonic, threads=True, on_change=None, bridge_wait=BRIDGE_SECONDS,
-                 rails=None, top_port=hardware.top_port, top_reserved=False, allow_scout=False):
+                 rails=None, top_port=hardware.node_top_port, top_reserved=False, allow_scout=False):
         cfg = cfg or {}
         self.allow_scout = allow_scout is True
         self.rails, self.top_port = rails, top_port
@@ -911,6 +917,8 @@ class NodeManager:
         self.top_error = ""
         self.top_on = cfg.get("top_port") == "node" and not top_reserved
         self.top_real = None
+        self._top_generation = 0
+        self._top_probing = set()
         self.factory = serial_factory
         self.no_serial = False
         self.bridge_wait = bridge_wait
@@ -1208,6 +1216,7 @@ class NodeManager:
             link.stop("")
         for dragon in dragons:
             dragon.stop()
+        self._top_off()
 
     def _loop(self):
         while not self._stop.is_set():
@@ -1246,17 +1255,49 @@ class NodeManager:
     def set_top_port(self, on):
         """A Stamp C5 on the top port's TX, RX, 5 V and GND is looked for, or no longer: the GPS may have the UART."""
         with self.lock:
-            self.top_on = bool(on) and not self.top_reserved
+            enabled = bool(on) and not self.top_reserved
+            if enabled != self.top_on:
+                self.top_on = enabled
+                self._top_generation += 1
+        self._wake.set()
+
+    def reserve_top_port(self):
+        """Give the standard UART back before another top profile uses it.
+
+        A probe already waiting for HELLO retains its lease until it closes,
+        but cannot publish a node after this reservation. Scout links are not
+        standard UART links and are left untouched.
+        """
+        with self.lock:
+            self.top_reserved, self.top_on = True, False
+            self._top_generation += 1
+        self._top_off()
         self._wake.set()
 
     def _top(self):
         """The top port's UART while it is set for a node, held for the nodes and with its 5 V on. None otherwise."""
-        real = self.top_port() if self.top_on and not self.top_reserved and self.top_port is not None else None
+        with self.lock:
+            generation = self._top_generation
+            enabled = self.top_on and not self.top_reserved and not self._stop.is_set()
+        real = self.top_port() if enabled and self.top_port is not None else None
         if real is not None:
             real = os.path.realpath(real)
-        if real != self.top_real:
-            self._top_off()
+        with self.lock:
+            if generation != self._top_generation:
+                return None
+            if real == self.top_real:
+                return real
+        # Reader shutdown may call back into closed(); never join it while
+        # holding the manager lock it needs to finish releasing its lease.
+        self._top_off()
+        with self.lock:
+            if generation != self._top_generation or self._stop.is_set():
+                return None
             if real is not None:
+                # A GPS reader may still be releasing the UART after the user
+                # changes its role. Never relabel or power a port it still owns.
+                if not hardware.hold_port(real, "node"):
+                    return None
                 hardware.mark_port(real, "node")
                 if self.rails is not None and self.top_power:
                     self.rails.on("node", [hardware.TOP_PORT_POWER])
@@ -1264,21 +1305,28 @@ class NodeManager:
         return real
 
     def _top_off(self):
-        real = self.top_real
-        if real is None:
-            return
-        self.top_real = None
         with self.lock:
+            real = self.top_real
+            if real is None:
+                return
+            self.top_real = None
             links = [link for link in self.links.values() if link.real == real]
         for link in links:
             link.send("STOP")
             link.stop("")
-        self.ports.pop(real, None)
-        self.tries.pop(real, None)
-        self.twins.pop(real, None)
-        hardware.let_go_port(real, "node")
-        hardware.mark_port(real, None)
-        if self.rails is not None and self.top_power:
+        with self.lock:
+            if self.top_real == real:
+                return  # A later selection has already acquired this UART.
+            self.ports.pop(real, None)
+            self.tries.pop(real, None)
+            self.twins.pop(real, None)
+            if real in self._top_probing:
+                return
+            self._release_top(real)
+
+    def _release_top(self, real):
+        hardware.let_go_port(real, "node", forget="node")
+        if self.rails is not None and self.top_power and self.top_real is None:
             self.rails.restore("node")
 
     def scan(self):
@@ -1322,7 +1370,9 @@ class NodeManager:
                 return
             if real in busy or not (native or wired or port["usb_id"] in hardware.NODE_BRIDGES):
                 continue
-            if hardware.port_holder(real) is not None or not (native or wired) and self._gps_port(real, port, gps):
+            holder = hardware.port_holder(real)
+            if holder is not None and not (wired and real == self.top_real and holder == "node") or \
+                    not (native or wired) and self._gps_port(real, port, gps):
                 continue
             count, after = self.tries.get(real, (0, now))
             if now < after or count >= len(RETRIES) and hardware.port_mark(real) != "node":
@@ -1346,33 +1396,60 @@ class NodeManager:
     def _probe(self, real, path, top=False):
         if not hardware.hold_port(real, "node"):
             return False
+        with self.lock:
+            generation = self._top_generation
+            if top:
+                if self._stop.is_set() or real != self.top_real or not self.top_on or self.top_reserved:
+                    hardware.let_go_port(real, "node")
+                    return False
+                self._top_probing.add(real)
+        try:
+            return self._probe_owned(real, path, top, generation)
+        finally:
+            if top:
+                with self.lock:
+                    self._top_probing.discard(real)
+                    if real != self.top_real:
+                        self._release_top(real)
+
+    def _probe_owned(self, real, path, top, generation):
         try:
             port = open_port(path, self.factory, top, self.top_baud)
         except (OSError, ValueError):
-            if top and self.top_protocol:
+            if top:
                 self.top_error = "Cannot open adapter UART"
             hardware.let_go_port(real, "node")
             return False
         link = NodeLink(path, port, None, self.clock)
         link.send("HELLO")
         if not link.wait_hello(PROBE_SECONDS):
-            if top and self.top_protocol:
+            if top:
                 self.top_error = "No Quartermaster Node reply"
             elif dragon_link.recognized(link.text):
                 return self._dragon(real, path, link)
             link.stop("")
             hardware.let_go_port(real, "node")
             return False
-        if top and self.top_protocol:
+        if top:
             if link.hello["protocol"] != PROTOCOL:
                 self.top_error = "Unsupported Node protocol"
                 link.stop("")
                 hardware.let_go_port(real, "node")
                 return False
+            if not self.top_protocol and link.hello.get("board") != "stamp-c5":
+                self.top_error = "C5 Serial needs the Stamp C5 UART profile"
+                link.stop("")
+                hardware.let_go_port(real, "node")
+                return False
             self.top_error = ""
-        hardware.mark_port(real, "node")
-        self.tries.pop(real, None)
         with self.lock:
+            if self._stop.is_set() or top and (generation != self._top_generation or not self.top_on or
+                                              self.top_reserved or self.top_real != real):
+                link.stop("")
+                hardware.let_go_port(real, "node")
+                return False
+            hardware.mark_port(real, "node")
+            self.tries.pop(real, None)
             other = self.links.get(link.node_id)
             if other is None or other.closed:
                 other = self._same_mac_link(link)
@@ -1396,6 +1473,7 @@ class NodeManager:
         if self.threads:
             link.start()
         return True
+
 
     def _dragon(self, real, path, link):
         """A Dragon Detector answered instead of a node: keep its port open and read its alerts."""
@@ -1872,7 +1950,12 @@ class NodeManager:
                 if link.transport in ("scout-gpio-poll-v2", "scout-gpio-sync2w-v1") and link.error == SCOUT_INTERRUPTED:
                     status = self.last[node_id].get("transport_status") or {}
                     self._scout_recovery.failed_link(link, status.get("failure_reason"))
-            if link.real not in self.away:
+                elif link.transport == "scout-gpio-sync2w-v1" and link.error == SILENT and \
+                        getattr(link, "_scout_liveness_expired", False):
+                    self._scout_recovery.failed_link(link, "node-silence")
+            replacement = any(other is not link and not other.closed and other.real == link.real
+                              for other in self.links.values())
+            if link.real not in self.away and not replacement and link.real not in self._top_probing:
                 hardware.let_go_port(link.real, "node")
                 self.tries[link.real] = (0, self.clock() + 1.0)
         self._wake.set()

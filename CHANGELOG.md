@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.5.16~rc1
+
+- **Keep the top connector controls visible.** CardputerZero uses one Top connector page for USB board, GPIO accessories, Scout GPIO and C5 Serial. Report the requested route, current-session route, observed USB switch and Scout prerequisites instead of hiding the connection option. Existing installations keep their configuration until a choice is made. Changes wait for a later device boot after the documented power-off hardware change; app restart alone does not apply them. Recording, flashing, recovery and active hub work block changes.
+- **Protect serial ownership.** C5 Serial admits the supported native Stamp C5 protocol and board profile, acquires the UART before powering or probing it, and releases cancelled or replaced connections without taking a newer owner's lease. Explicit UART GPS choices are preserved and block conflicting serial selection. Header USB remains independently selectable. A generic direct insertion, a new direct-fit firmware profile and simultaneous Scout/header USB operation are not qualified by this update.
+- **Recover two additional Scout interruptions.** Preserve an unexpected native-worker exit before its reader finishes, and recognize genuine record-silence expiry on a verified Companion connection. Both use the existing bounded recovery policy, current identity and activity ownership. Stop/save, shutdown and a changed Scanner/Hub role invalidate pending recovery. Malformed records, identity/protocol refusals and deliberate closure do not become retryable.
+- **Preserve the working scan behavior.** Channel allocation, scan timing, saved Monitor selection, GPS preferences and recording rules remain unchanged. Automated and rendered-screen checks are separate from physical connector, relay and long-drive acceptance. This is a local test candidate, not a store release.
+
 ## 1.5.15
 
 - **Restore quiet Bluetooth discovery automatically.** Track fresh observations separately from cached devices, retain the selected controller's identity, and renew only Quartermaster's own discovery session after an eligible quiet period. Attempts have a cooldown and session budget. Quiet surroundings are not proof of a fault, and the renewal does not restart Bluetooth services, change controller power or reset the USB bus. Diagnostics report activity and bounded recovery counts. GPS, Wi-Fi sharing and saved Bluetooth preferences remain unchanged.

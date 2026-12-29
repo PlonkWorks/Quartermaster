@@ -47,6 +47,8 @@ Plug in your radios and a GPS, press one key, and drive. Quartermaster finds you
 
 This page is for Quartermaster 1.5.15. The update improves automatic Bluetooth discovery recovery, scan-failure reporting, custom-alert handling and channel coverage status. CardputerZero also gains a clearly identified Scout Companion firmware choice and actionable connection messages. It preserves recorded observations, saved settings and Monitor selection. Controlled USB radios and supported nodes continue sharing every eligible band while internal Wi-Fi scans independently. See the [channel guide](docs/guide/channel-priority.md), [memory design](docs/design/long-drive-memory.md) and [changelog](CHANGELOG.md) for behavior and validation limits.
 
+This checkout also contains the **1.5.16~rc1 test candidate**: a visible [Top connector](docs/guide/top-connector.md) page, C5 Serial ownership checks and additional bounded Scout recovery. Published downloads below remain 1.5.15 until the candidate passes acceptance.
+
 Saved settings, including Channel priority and Monitor On/Off, are preserved. Auto and Monitor Off remain the defaults for a new installation. The [long-drive safeguards](docs/design/long-drive-memory.md) preserve existing recording formats and observation selection; software tests do not establish higher RF yield, the cause of a past freeze or multi-hour hardware reliability. Native wireless coordination requires matching hub and leaf firmware; older nodes remain independent. The experimental [Pingequa Companion path](docs/Scout-Companion.md) includes a Python SYNC-2W v4 worker and source for an explicitly built, verified native C worker. GPIO migration and detached firmware flashing remain separate, and existing FLOW2 Scout installations are not migrated automatically. Interface language packs and native HackRF reception retain their acceptance limits.
 
 Per-adapter band choices remain available under Hardware and constrain the shared plan to that adapter's supported bands.
@@ -143,6 +145,8 @@ The **About** screen shows which version you have, and the [changelog](CHANGELOG
 Most of this page is the same for both versions. Where it says "the Cardputer", the same goes for a DIY Pi, unless it says otherwise. The keys it names are the CardputerZero's. For the buttons of a DIY Pi, see [DIY Raspberry Pi controls](#diy-raspberry-pi-controls). [How the DIY version differs from the CardputerZero](docs/diy.md#how-the-diy-version-differs-from-the-cardputerzero) in the DIY guide has every difference in one place.
 
 ## User guide
+
+[Top connector](docs/guide/top-connector.md) covers USB board, GPIO accessories, Scout GPIO and C5 Serial in the candidate.
 
 New to Quartermaster? The [user guide](docs/guide/README.md) explains everything step by step, in plain words:
 
@@ -703,13 +707,11 @@ If gpsd is installed, plug a node in by its own USB port, not a UART port. gpsd 
 
 ### A Stamp-C5 on the top port
 
-A Stamp-C5 can also be wired to the top port of the CardputerZero instead of USB, the way Evil-M5 wires its C5 slave: Stamp-C5 **G6** to the Cardputer's **TX** (G14), **G7** to its **RX** (G15), **5V** to **5V** and **GND** to **GND**. It needs node firmware 1.3.0 or newer. Flash it first over its USB-C port, then wire it.
+The supported native Stamp-C5 profile can use the CardputerZero top UART through verified wiring: Stamp **G6 RX** to Cardputer **G14 TX**, Stamp **G7 TX** to Cardputer **G15 RX**, plus the correct power and ground contacts. It uses 115200 baud. This profile does not establish that an unmodified Stamp can be inserted directly into the header; a direct-fit design needs its exact contacts and matching firmware verified.
 
-1. Set **Settings > Top port TX/RX** to **Stamp C5 node**. Quartermaster switches on the 5 V of the top port and talks to the Stamp-C5 at 115200 baud.
-2. It shows up as **New node found**, like a node on USB. Press **OK** to add it. Its screen says **on the top port**.
-3. To use it as the bridge to a cluster of wireless ESP32 nodes over ESP-NOW, open it in **Node > My nodes** and turn on **Hub for wireless nodes**, then add the wireless nodes as below.
+In the candidate, open **Settings > Top connector > C5 Serial**. Save the choice, then follow the powered-off hardware change described in the [Top connector guide](docs/guide/top-connector.md). Once identified, add it under **Node > My nodes**, then choose **Scanner** or **Hub** for compatible wireless nodes. The roles are separate.
 
-The top port shares its UART with the Cap and the Grove port, so while it is set to **Stamp C5 node** a GPS on the cap or the Grove port is not used. A USB GPS works as before. Its firmware is updated over its USB-C port, not over the top port. The top port is slower than USB, so a busy cluster can report sightings later. Buffers are finite: sustained traffic can drop observations, which the node counts in its status reports.
+An explicitly selected UART GPS blocks C5 Serial, because they cannot share the same contacts. A USB GPS remains separate, and the header USB route can stay enabled with correctly wired serial hardware. Firmware updates still use detached USB. Finite UART buffers can drop observations under sustained traffic; node status reports those drops.
 
 ### Wireless nodes
 
@@ -982,7 +984,7 @@ The line at the bottom of each DIY screen shows its controls too. [Where the Car
 
 ## Settings
 
-A DIY Pi has the same settings, except **LoRa mesh**, **Cap and Grove power**, **Top port TX/RX** and **Top port USB**, which are for the Cap LoRa-1262 and the Grove port of the CardputerZero. On a Pi, **GPS source** has no **Cap / Grove** choice, **Alert me about** has no **LoRaWAN networks**, and **Check for updates** asks GitHub for a newer Pi release. [Settings on a Pi](docs/guide/settings.md#on-a-diy-raspberry-pi) shows how the settings screen of a Pi works.
+A DIY Pi has the same settings, except **LoRa mesh**, **Cap and Grove power**, **Top connector**, which are for the Cap LoRa-1262 and the Grove port of the CardputerZero. On a Pi, **GPS source** has no **Cap / Grove** choice, **Alert me about** has no **LoRaWAN networks**, and **Check for updates** asks GitHub for a newer Pi release. [Settings on a Pi](docs/guide/settings.md#on-a-diy-raspberry-pi) shows how the settings screen of a Pi works.
 
 Quartermaster provides **USB monitor mode > Off/On/Debug all USB**, with Off as the default, saved drive measurements and
 **Settings > Diagnostics**. See
@@ -1029,8 +1031,9 @@ Your nodes, flashing a node and the two node modes are not in Settings. They are
 | | Adapter module | None, C5 Node. Quartermaster Node protocol at 921600 baud; separate from Stamp C5 and Marauder. CardputerZero adapter profiles only | None |
 | | GPS accuracy needed | Any fix, Fair, Good, Best | Any fix |
 | | Cap and Grove power | When needed, Leave off. CardputerZero only | When needed |
-| | Top port TX/RX | GPS, Stamp C5 node. CardputerZero only | GPS |
-| | Top port USB | Off, On: D+ and D- of the top port are a USB port ([USB board on the top port](docs/guide/power.md#a-usb-port-on-the-top-port)). CardputerZero only | Off |
+| | Top connector | USB board, GPIO accessories, Scout GPIO and separate C5 Serial choice. CardputerZero only; [setup and status](docs/guide/top-connector.md) | Existing setup |
+| | Scout Cap status | Connection and GPS details for the CardputerZero Scout Cap; firmware and host preparation must match | Open |
+| | Scout scan bands | 5 GHz, 2.4 GHz, Both; keeps Scout within its supported bands | 5 GHz |
 | Uploads | Home Wi-Fi | Join a network with the built-in Wi-Fi so logs can upload | |
 | | System clock | Check GPS and network time, or request synchronization. CardputerZero only | |
 | | Send logs | Automatic, Only when asked | Automatic |
@@ -1113,7 +1116,7 @@ On a very long drive, Quartermaster keeps at most 25,000 devices in memory, or 3
 Every log starts with a header that names the app:
 
 ```
-WigleWifi-1.6,appRelease=Quartermaster 1.5.15,model=CardputerZero,release=...,device=Quartermaster,display=320x170,board=M5Stack CardputerZero,brand=Valleytech Solutions,star=Sol,body=3,subBody=0
+WigleWifi-1.6,appRelease=Quartermaster 1.5.16~rc1,model=CardputerZero,release=...,device=Quartermaster,display=320x170,board=M5Stack CardputerZero,brand=Valleytech Solutions,star=Sol,body=3,subBody=0
 ```
 
 On a DIY Pi, `model` and `board` name the Pi, such as Raspberry Pi Zero 2 W Rev 1.0, and `display` is `128x128` or `240x240`.
