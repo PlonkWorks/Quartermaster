@@ -730,6 +730,64 @@ def scout_managed_pages(app, shot):
         app._scout_profile, app._scout_gpio_presence = profile, presence
 
 
+def scout_companion_pages(app, shot):
+    """Current Scout controls with fixed host results, without touching GPIO."""
+    if not app.cardputer:
+        return
+    from unittest.mock import patch
+    from quartermaster.nodes import scout_companion_profile
+    from quartermaster.nodes.scout_companion import CompanionProfile
+    from quartermaster.ui import scout_gpio
+    from quartermaster.ui.scout_link import ScoutHelp, ScoutLinkStatus
+
+    manager, depth = app.nodes, len(app.stack)
+    profile, mode = app._scout_profile, app._top_connector_effective
+    sample = manager.node("aabbccddeeff")
+    sample.update(name="Scout Cap", board="scout-c5", configured=True, connected=False,
+                  ready=False, firmware="0.4.1", state="disconnected", transport="",
+                  top_port=True, wireless=False, hub=False, wifi_band="all", ble=True,
+                  capabilities=["wifi24", "wifi5", "ble", "espnow"], error="", in_use=False)
+    try:
+        app._scout_profile = CompanionProfile(accepted=True, expected_factory_id=sample["id"])
+        app._top_connector_effective = "scout"
+        with patch.object(manager, "node", return_value=sample), \
+                patch.object(manager, "known", return_value=[sample]), \
+                patch.object(manager, "found", return_value=[]), \
+                patch.object(manager, "hub", return_value=None), \
+                patch.object(scout_gpio, "blocked", return_value=""), \
+                patch.object(scout_gpio, "recovery_required", return_value=False), \
+                patch.object(scout_gpio, "recovery_view", return_value=None), \
+                patch.object(scout_companion_profile, "host_ready", return_value=(True, "")) as host:
+            app.push(screens.NodeDetail(sample["id"]))
+            app.screen.index = next(i for i, row in enumerate(app.screen.actions(sample, app)) if row[0] == "transport")
+            shot("scout-controls")
+            app.pop()
+            app.push(ScoutLinkStatus(sample["id"]))
+            shot("scout-check-ready")
+            app.pop()
+            host.return_value = False, "Top connector USB mux must already be disabled"
+            app.push(ScoutLinkStatus(sample["id"]))
+            shot("scout-check-header-usb")
+            app.pop()
+            host.return_value = True, ""
+            sample.update(connected=True, ready=True, state="run", transport="scout-gpio-sync2w-v1",
+                          transport_status={"sampled_at": time.monotonic(), "received": 124,
+                                            "queued": 0, "uplink_data_frames": 18,
+                                            "uplink_crc_retries": 0, "unplaced": 0, "rejected": 0})
+            page = ScoutLinkStatus(sample["id"])
+            app.push(page)
+            shot("scout-companion-live")
+            page.show_check = True
+            shot("scout-check-live")
+            app.pop()
+            app.push(ScoutHelp())
+            shot("scout-help")
+    finally:
+        while len(app.stack) > depth:
+            app.pop()
+        app._scout_profile, app._top_connector_effective = profile, mode
+
+
 def top_connector_pages(app, shot):
     """Fixed connector examples; no host probes, writes or saved preferences."""
     if not app.cardputer:
@@ -1562,6 +1620,7 @@ def tour(app, root, shot):
     app.cfg["top_module"] = previous_module
     scout_status_pages(app, shot)
     scout_managed_pages(app, shot)
+    scout_companion_pages(app, shot)
     press(app, "ENTER")
     shot("picker")
     press(app, "ESC")

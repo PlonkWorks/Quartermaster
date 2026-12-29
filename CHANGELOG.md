@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.5.16~rc2
+
+- **Keep Scout controls together.** Scout Cap settings and its saved node entry expose GPIO connection status/checking alongside the existing node band, Bluetooth and role controls. Header USB and C5 Serial routing remain in general Top connector settings, outside Scout pages. Companion uses its saved node preferences without the duplicate legacy factory-band setting. Before capabilities are verified, an offline picker cannot silently replace a saved band choice.
+- **Explain a blocked connection.** Keep GPIO status available after restart and when the host is not ready. Show the current host-preparation, power, routing or ownership reason instead of hiding the action or falling back to an unrelated legacy factory check. Refreshing status does not reconnect an active Scout or touch GPS.
+- **Preserve the working radios.** This correction changes Scout navigation and connection feedback. It retains channel sharing, dwell timing, recording, Monitor choice, saved preferences and the existing guarded connection/recovery behavior. Physical recording acceptance remains separate from software tests.
+
 ## 1.5.16~rc1
 
 - **Keep the top connector controls visible.** CardputerZero uses one Top connector page for USB board, GPIO accessories, Scout GPIO and C5 Serial. Report the requested route, current-session route, observed USB switch and Scout prerequisites instead of hiding the connection option. Existing installations keep their configuration until a choice is made. Changes wait for a later device boot after the documented power-off hardware change; app restart alone does not apply them. Recording, flashing, recovery and active hub work block changes.

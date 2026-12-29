@@ -34,12 +34,12 @@ def settle(app, screen):
     assert screen.worker is None
 
 
-def test_default_application_keeps_factory_page_and_never_opens_a_port(rig, monkeypatch):
+def test_default_application_shows_host_check_and_never_opens_a_port(rig, monkeypatch):
     app, rig = rig
     monkeypatch.setattr(app.nodes, "connect_scout", lambda _: pytest.fail("Unexpected connect"))
     app.open_nodes()
     press(app, "ENTER")
-    assert isinstance(app.screen, scout_gpio.ScoutGPIO)
+    assert isinstance(app.screen, scout_link.ScoutLinkStatus)
     assert not rig.bus.ports and app._scout_profile is None
 
 
@@ -161,9 +161,9 @@ def test_link_status_renders_cached_counters_without_requesting_io(rig, monkeypa
     assert "Last boot · Unknown" in screen_text(app, drawn)
     node["transport_status"]["sampled_at"] -= 6
     assert "Last boot" not in screen_text(app, drawn)
-    assert ("transport", "GPIO link", "Status") in screens.NodeDetail.actions(node)
+    assert ("transport", "GPIO link", "Check") in screens.NodeDetail.actions(node)
     node["transport"] = ""
-    assert "transport" not in {key for key, _, _ in screens.NodeDetail.actions(node)}
+    assert "transport" in {key for key, _, _ in screens.NodeDetail.actions(node)}
 
 
 @pytest.mark.parametrize("sampled", [None, 0.0, "fresh"])

@@ -50,7 +50,7 @@ class Settings(Screen, ListMixin):
                "drive_alerts": ui_message("Warns you about the devices you pick while you wardrive."),
                "drive_alert_again": ui_message("When a moving device may alert again. Fixed cameras alert once.")}
 
-    def __init__(self, diy=False, *, updates=True, waveshare=False, cardputer=False, pi_aio=False):
+    def __init__(self, diy=False, *, updates=True, waveshare=False, cardputer=False, pi_aio=False, scout_factory=False):
         self.index, self.top = 1, 0
         self._helper = None
         self.items = []
@@ -68,9 +68,11 @@ class Settings(Screen, ListMixin):
                         continue  # UART control lives on the same connector page.
                     self.items.append(entry)
                     if cardputer is True and entry[0] == "top_board_status":
-                        self.items.append(("scout_status", ui_message("Scout Cap status"), None,
-                                           ui_message("Check Scout factory firmware through the top connector or detached USB.")))
-                        self.items.append(config.SCOUT_SCAN_SETTING)
+                        self.items.append(("scout_status", "Scout Cap", None,
+                                           ui_message("GPIO link") + " · " + ui_message("Wi-Fi bands") +
+                                           " · " + ui_message("Bluetooth")))
+                        if scout_factory is True:
+                            self.items.append(config.SCOUT_SCAN_SETTING)
                 continue
             for key, label, choices, help_line in entries:
                 if key in ("gps_power", "top_port", "top_usb", "top_board", "top_board_status", "top_module",

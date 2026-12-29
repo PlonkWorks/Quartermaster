@@ -47,7 +47,7 @@ Plug in your radios and a GPS, press one key, and drive. Quartermaster finds you
 
 This page is for Quartermaster 1.5.15. The update improves automatic Bluetooth discovery recovery, scan-failure reporting, custom-alert handling and channel coverage status. CardputerZero also gains a clearly identified Scout Companion firmware choice and actionable connection messages. It preserves recorded observations, saved settings and Monitor selection. Controlled USB radios and supported nodes continue sharing every eligible band while internal Wi-Fi scans independently. See the [channel guide](docs/guide/channel-priority.md), [memory design](docs/design/long-drive-memory.md) and [changelog](CHANGELOG.md) for behavior and validation limits.
 
-This checkout also contains the **1.5.16~rc1 test candidate**: a visible [Top connector](docs/guide/top-connector.md) page, C5 Serial ownership checks and additional bounded Scout recovery. Published downloads below remain 1.5.15 until the candidate passes acceptance.
+This checkout also contains the **1.5.16~rc2 test candidate**: a visible [Top connector](docs/guide/top-connector.md) page, C5 Serial ownership checks and additional bounded Scout recovery. Published downloads below remain 1.5.15 until the candidate passes acceptance.
 
 Saved settings, including Channel priority and Monitor On/Off, are preserved. Auto and Monitor Off remain the defaults for a new installation. The [long-drive safeguards](docs/design/long-drive-memory.md) preserve existing recording formats and observation selection; software tests do not establish higher RF yield, the cause of a past freeze or multi-hour hardware reliability. Native wireless coordination requires matching hub and leaf firmware; older nodes remain independent. The experimental [Pingequa Companion path](docs/Scout-Companion.md) includes a Python SYNC-2W v4 worker and source for an explicitly built, verified native C worker. GPIO migration and detached firmware flashing remain separate, and existing FLOW2 Scout installations are not migrated automatically. Interface language packs and native HackRF reception retain their acceptance limits.
 
@@ -1032,7 +1032,7 @@ Your nodes, flashing a node and the two node modes are not in Settings. They are
 | | GPS accuracy needed | Any fix, Fair, Good, Best | Any fix |
 | | Cap and Grove power | When needed, Leave off. CardputerZero only | When needed |
 | | Top connector | USB board, GPIO accessories, Scout GPIO and separate C5 Serial choice. CardputerZero only; [setup and status](docs/guide/top-connector.md) | Existing setup |
-| | Scout Cap status | Connection and GPS details for the CardputerZero Scout Cap; firmware and host preparation must match | Open |
+| | Scout Cap | Scout GPIO connection check, status, Wi-Fi bands and Bluetooth controls; firmware and host preparation must match | Open |
 | | Scout scan bands | 5 GHz, 2.4 GHz, Both; keeps Scout within its supported bands | 5 GHz |
 | Uploads | Home Wi-Fi | Join a network with the built-in Wi-Fi so logs can upload | |
 | | System clock | Check GPS and network time, or request synchronization. CardputerZero only | |
@@ -1116,7 +1116,7 @@ On a very long drive, Quartermaster keeps at most 25,000 devices in memory, or 3
 Every log starts with a header that names the app:
 
 ```
-WigleWifi-1.6,appRelease=Quartermaster 1.5.16~rc1,model=CardputerZero,release=...,device=Quartermaster,display=320x170,board=M5Stack CardputerZero,brand=Valleytech Solutions,star=Sol,body=3,subBody=0
+WigleWifi-1.6,appRelease=Quartermaster 1.5.16~rc2,model=CardputerZero,release=...,device=Quartermaster,display=320x170,board=M5Stack CardputerZero,brand=Valleytech Solutions,star=Sol,body=3,subBody=0
 ```
 
 On a DIY Pi, `model` and `board` name the Pi, such as Raspberry Pi Zero 2 W Rev 1.0, and `display` is `128x128` or `240x240`.

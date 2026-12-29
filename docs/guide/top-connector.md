@@ -2,8 +2,10 @@
 
 **Settings > Top connector** keeps the header USB, Scout GPIO and C5 Serial
 choices together. The page remains visible when Scout is disconnected or the
-host needs preparation. A saved Scout entry also links to this same page;
-it does not create another copy of the device.
+host needs preparation. Header USB activation is a global setting here; it is
+not nested inside the Scout node. **Settings > Scout Cap** and the saved Scout
+entry provide **GPIO link** with **R: Check GPIO**, plus that node's supported
+Role, Wi-Fi bands and Bluetooth controls.
 
 Installing the app preserves the existing connector selection, GPS source,
 Monitor choice, adapter settings and node roles. Choosing a different connector
@@ -48,6 +50,28 @@ software allowed that route to remain on, but the earlier behavior alone does
 not qualify a Scout-and-USB stack for sustained operation. Board revision,
 contact isolation, power and USB signal integrity need their own validation.
 Automatic reconnect cannot correct a conflicting electrical connection.
+
+This restriction concerns the header D+/D− contacts, not every USB port.
+An ALFA or another Wi-Fi adapter on a normal side USB connection can remain
+connected with Scout. A passive USB socket wired to header 5 V, GND, D+ and
+D− uses the header route, even if the adapter is physically above or below
+Scout. Move that adapter to a suitable side USB connection using the power-off
+procedure before selecting the current Companion profile.
+
+## Checking Scout readiness
+
+Use **Settings > Scout Cap > GPIO link**, or **GPIO link** on the saved Scout
+node, then **R: Check GPIO**. This action remains visible while disconnected
+and reads host prerequisites; it does not activate USB, change GPIO or open a
+second connection. **Host prepared** on this connector page describes the
+structural boot setup. It does not mean that the observed USB switch is off,
+that Scout has power, or that its firmware has passed identification.
+
+A prepared host with header USB on needs a routing change; a prepared host
+with header USB off can proceed to the connection checks. An unprepared host
+needs the separate [Companion migration](../Scout-Companion-Migration.md).
+The [Scout procedure and failure table](../Scout-Cap.md#connect-scout-through-gpio)
+explain each result. Keep the working GPS source and baud rate unchanged.
 
 ## C5 Serial and GPS
 

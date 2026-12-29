@@ -547,10 +547,9 @@ class NodeDetail(Screen, ListMixin):
             "identify": ui_message("Blinks its light for 5 seconds, to tell it from the others."),
             "hub": ui_message("Scanner scans devices. Hub links nodes and does not scan."),
             "pair": ui_message("Add a wireless node through this hub."),
-            "transport": ui_message("Queue pressure and record timing on the top-connector link."),
-            "connector": ui_message("USB board") + " / " + ui_message("Scout GPIO") + " / C5 Serial",
+            "transport": ui_message("Check GPIO readiness and the Scout connection."),
+            "scout-help": ui_message("Connection, firmware and recovery guidance."),
             "connect": ui_message("Choose Connect C5 on its page. Settings stay saved."),
-            "scout-check": ui_message("Check factory firmware. This does not start scanning."),
             "update": ui_message("Writes the firmware that came with Quartermaster. Settings stay."),
             "remove": ui_message("Quartermaster stops using it. Add it back from My nodes."),
             "forget": ui_message("The hub forgets it. Hold BOOT on it for 2 seconds to add it again.")}
@@ -578,25 +577,29 @@ class NodeDetail(Screen, ListMixin):
             if automatic and automatic["state"] in ("waiting", "recovering", "failed", "cancelled"):
                 actions.insert(0, ("connect", ui_message("Connection status"), automatic["word"]))
             elif saved_gpio_available(app, node):
-                actions.insert(0, ("connect", ui_message("Connection status"), ui_message("Recovery")) if recovery_required(app, node) else
-                                  ("connect", ui_message("Connect C5"), ui_message("Top connector")) if reconnect_available(app, node)
-                                  else ("scout-check", ui_message("Scout Cap status"), ui_message("Check")))
+                if recovery_required(app, node):
+                    actions.insert(0, ("connect", ui_message("Connection status"), ui_message("Recovery")))
+                elif reconnect_available(app, node):
+                    actions.insert(0, ("connect", ui_message("Connect C5"), ui_message("Top connector")))
         if not node["wireless"] and (node["hub"] or "espnow" in node["capabilities"]):
             actions.append(("hub", ui_message("Role"), ui_message("Hub") if node["hub"] else ui_message("Scanner")))
         if node["hub"] and node["hub_ready"]:
             actions.append(("pair", ui_message("Add a wireless node"), ""))
-        if (app is None or getattr(app, "cardputer", False) is True) and node.get("board") == "scout-c5":
-            actions.append(("connector", ui_message("Top connector"), ui_message("Open")))
-        if node.get("transport", "").startswith("scout-gpio-"):
-            actions.append(("transport", ui_message("GPIO link"), ui_message("Status")))
+        local_scout = (app is None or getattr(app, "cardputer", False) is True) and \
+            node.get("board") == "scout-c5" and not node.get("wireless")
+        if local_scout or node.get("transport", "").startswith("scout-gpio-"):
+            actions.append(("transport", ui_message("GPIO link"), ui_message("Check")))
         if not node["hub"] and not foreign(node):
-            actions.append(("ble", ui_message("Bluetooth"), ui_message("On") if node["ble"] else ui_message("Off")))
+            if node.get("board") != "scout-c5" or not node.get("capabilities") or "ble" in node["capabilities"]:
+                actions.append(("ble", ui_message("Bluetooth"), ui_message("On") if node["ble"] else ui_message("Off")))
             actions.append(("band", ui_message("Wi-Fi bands"), BAND_NAMES.get(node.get("wifi_band"), ui_message("All supported"))))
         if not foreign(node) and node.get("board") != "scout-c5" and "noled" not in node.get("capabilities", ()):
             actions.append(("light", ui_message("Light"), light_name(node)))
             actions.append(("identify", ui_message("Identify"), ui_message("Blink its light")))
         if old_firmware(node) and not air:
             actions.append(("update", ui_message("Update firmware"), ui_message("%s to %s") % (node["firmware"], node_firmware(node))))
+        if local_scout:
+            actions.append(("scout-help", ui_message("Troubleshooting"), ui_message("Open")))
         return actions + [("forget" if node["wireless"] else "remove", ui_message("Remove"), "")]
 
     def hints(self, app):
@@ -730,7 +733,15 @@ class NodeDetail(Screen, ListMixin):
         if key.repeat:
             return True
         action, node_id = actions[self.index][0], self.node_id
-        if action in ("connect", "scout-check"):
+        if node.get("board") == "scout-c5" and action in ("band", "ble", "hub"):
+            caps = node.get("capabilities", ())
+            verified = (any(cap in caps for cap in ("wifi24", "wifi5")) and
+                        node.get("wifi_band", "auto") in {choice[0] for choice in band_choices(node)}) if action == "band" else \
+                ("ble" in caps if action == "ble" else "espnow" in caps)
+            if not verified:
+                app.toast(ui_message("Connect Scout to verify its capabilities before changing settings."), AMBER, 5)
+                return True
+        if action == "connect":
             if key == "ENTER":
                 from quartermaster.ui.scout_gpio import open_gpio
                 open_gpio(app)
@@ -758,10 +769,10 @@ class NodeDetail(Screen, ListMixin):
             if key == "ENTER":
                 from quartermaster.ui.scout_link import ScoutLinkStatus
                 app.push(ScoutLinkStatus(node_id))
-        elif action == "connector":
+        elif action == "scout-help":
             if key == "ENTER":
-                from quartermaster.ui.top_connector import TopConnector
-                app.push(TopConnector(node_id))
+                from quartermaster.ui.scout_link import ScoutHelp
+                app.push(ScoutHelp())
         elif key != "ENTER":
             return True
         elif action == "name":

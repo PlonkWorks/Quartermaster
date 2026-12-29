@@ -87,8 +87,8 @@ Nodes are not in Settings. Since version 1.4.10 they have their own menu: press 
 | GPS accuracy needed | **Any fix**, Fair, Good, Best | Rows wait until the fix is at least this good. Fair, Good and Best mean an HDOP of 10, 5 and 2 or lower. (HDOP is a number for how precise the fix is. Lower is better.) |
 | Cap and Grove power | **When needed**, Leave off | Switches on 5 V power for a GPS on the cap or the Grove port. |
 | Top connector | **Existing setup**, USB board, GPIO accessories, Scout GPIO; separate C5 Serial choice | CardputerZero only. Shows saved intent and the current hardware route. Changes wait for a later boot after a powered-off hardware change. Preserves GPS and other settings. [Connector choices and wiring](top-connector.md). |
-| Scout Cap status | Open | CardputerZero Scout connection and GPS status. Use the [Scout guide](../Scout-Cap.md) for firmware and host preparation. |
-| Scout scan bands | **5 GHz**, 2.4 GHz, Both | Keeps Scout within the selected supported bands. Stop activity before changing it; Bluetooth and the Scanner/Hub role are separate controls. |
+| Scout Cap | Open | CardputerZero Scout GPIO link checks and the saved Scout's Wi-Fi bands, Bluetooth and Scanner/Hub role. Connect Scout first to verify its capabilities. Use the [Scout guide](../Scout-Cap.md) for firmware and host preparation. |
+| Scout scan bands | **5 GHz**, 2.4 GHz, Both | Appears only for a known legacy factory/FLOW2 setup. Stop activity before changing it. Current Companion uses the saved Scout's Wi-Fi bands control under Scout Cap. |
 
 ## Uploads
 
@@ -208,7 +208,7 @@ What is different on a Pi:
   **Expansion board** (None or HG HAT for Zero 2 W) and **HG board status**. Rotation applies immediately;
   expansion selection applies next launch. HG support is experimental. See the
   [HG and rotation guide](../hg-hat.md). Neither CardputerZero nor R36MAX offers these controls.
-- **LoRa mesh**, **Cap and Grove power**, **Top connector**, **Scout Cap status**, **Scout scan bands**, **Top board**, **Top board status** and **Adapter module** are not there, and **GPS source** has no **Cap / Grove** choice. They are for CardputerZero connector hardware.
+- **LoRa mesh**, **Cap and Grove power**, **Top connector**, **Scout Cap**, **Top board**, **Top board status** and **Adapter module** are not there, and **GPS source** has no **Cap / Grove** choice. They are for CardputerZero connector hardware. The legacy-only **Scout scan bands** row is also absent.
 - **Alert me about** has no **LoRaWAN networks**, because LoRaWAN needs the cap. It lists 20 kinds, and 4 of them are on by default.
 - **Country** sets the Wi-Fi channels that nodes use and that [Deep scan](deep-scan.md) listens on. There is no LoRa band to set. It does not change the Pi's own Wi-Fi country. See [First start](first-start.md#on-a-diy-raspberry-pi).
 - **Home Wi-Fi** joins a network with the Pi's own Wi-Fi. A ready SD card image allows it. On a Pi set up by hand, Quartermaster may not be allowed to change Wi-Fi; the screen then says to run `sudo nmtui`.

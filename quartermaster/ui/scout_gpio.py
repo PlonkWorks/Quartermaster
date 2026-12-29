@@ -35,6 +35,12 @@ def scout_error(value):
         ui_message('C5 recovery failed. Save and quit, then switch the Cardputer fully off before reseating.'),
         ui_message('Scout experimental connection failed; existing radios are unchanged'),
         ui_message('Scout needs stable Companion 0.4.1 or newer. Update Scout firmware.'),
+        ui_message('Scout GPIO handshake failed. Check seating, power and supported firmware.'),
+        ui_message('Scout identity reply timed out or was incomplete.'),
+        ui_message('Scout firmware refused HELLO. Check the supported Companion firmware.'),
+        ui_message('Scout did not confirm an idle connection. Close its current session before retrying.'),
+        ui_message('Scout identity replies did not match. Check the selected Scout and supported firmware.'),
+        ui_message('Scout connection command was not sent completely. Check the GPIO link.'),
         ui_message('Scout Companion is missing a required capability. Install the supported firmware.'),
         ui_message('Pingequa Companion connection failed; check its separate host profile and firmware'),
         ui_message('Pingequa Companion host profile is not approved'),
@@ -396,11 +402,16 @@ def cancel_and_wait(app, timeout=8.0):
 
 
 def open_scout(app):
-    """One entry point: focus the configured GPIO slot, or offer the USB status page."""
+    """Use the identified Scout's controls; never substitute routing or factory IO."""
     if not supported(app):
         return
     managed = scout_nodes(app)
-    if managed or slot_available(app):
+    saved = [node for node in managed if node.get("configured")]
+    expected = getattr(getattr(app, "_scout_profile", None), "expected_factory_id", None)
+    if len(saved) == 1 and (expected is None or expected == saved[0]["id"]):
+        from quartermaster.ui.screens.nodes import NodeDetail
+        app.push(NodeDetail(saved[0]["id"]))
+    elif managed:
         from quartermaster.ui.screens.nodes import Nodes
         app.open_nodes()
         # A first-use country picker can sit above the Nodes page.
@@ -412,9 +423,23 @@ def open_scout(app):
         app.push(ScoutMenu())
 
 
+def factory_bands_available(app):
+    """Legacy factory preferences are separate from identified Companion nodes."""
+    from quartermaster.nodes.scout_profile import approved
+    from quartermaster.nodes.scout_managed import FirmwareProfile
+    profile = getattr(app, "_scout_profile", None)
+    if not supported(app) or profile is not None and not isinstance(profile, FirmwareProfile):
+        return False
+    # Settings creation does not probe sysfs, serial or the mux. Reuse a known
+    # legacy setup, or read only the protected opt-in marker.
+    cached = getattr(app, "_scout_gpio_presence", None)
+    return isinstance(profile, FirmwareProfile) or (cached is not None and cached[1] is True) or \
+        approved(cardputer=True) is not None
+
+
 def open_gpio(app):
-    from quartermaster.ui.scout_link import ScoutLink, available
-    app.push(ScoutLink() if available(app) else ScoutGPIO())
+    from quartermaster.ui.scout_link import ScoutLink, ScoutLinkStatus, available
+    app.push(ScoutLink() if available(app) else ScoutLinkStatus())
 
 
 def blocked(app, own_worker=None, *, recovery=False, allow_preempt_auto=False):
@@ -447,8 +472,8 @@ def gps_status(app):
 
 class ScoutMenu(Screen, ListMixin):
     title = ui_message("SCOUT CAP")
-    ENTRIES = (("gpio", ui_message("Top connector"), ui_message("Check factory firmware while the cap is seated.")),
-               ("usb", ui_message("USB connection"), ui_message("Check a detached Scout on USB power alone.")))
+    ENTRIES = (("gpio", ui_message("GPIO link"), ui_message("Check GPIO readiness and the Scout connection.")),
+               ("help", ui_message("Troubleshooting"), ui_message("Connection, firmware and recovery guidance.")))
 
     def __init__(self):
         self.index = self.top = 0
@@ -465,24 +490,26 @@ class ScoutMenu(Screen, ListMixin):
             return True
         if key == "ENTER" and not key.repeat:
             if self.ENTRIES[self.index][0] == "gpio":
-                open_gpio(app)
+                from quartermaster.ui.scout_link import ScoutLinkStatus
+                app.push(ScoutLinkStatus())
             else:
-                from quartermaster.ui.scout_usb import ScoutUSB
-                app.push(ScoutUSB())
+                from quartermaster.ui.scout_link import ScoutHelp
+                app.push(ScoutHelp())
             return True
         return super().handle(key, app)
 
     def render(self, c, app):
         if not supported(app):
             return empty_state(c, "chip", ui_message("Scout check unavailable"), ui_message("CardputerZero only"))
-        c.text((10, TOP + 2), ui_message("Choose the Scout connection"), font("bold", 12), TEXT)
+        c.text((10, TOP + 2), ui_message("Scout Cap"), font("bold", 12), TEXT)
         for index, (_, title, description) in enumerate(self.ENTRIES):
             y = TOP + 28 + index * 36
             if self.index == index:
                 c.select(y - 2, 33)
             c.text((12, y), title, font("bold", 12), TEXT)
             c.text((12, y + 17), description, font("ui", 9), MUTED, width=W - 24)
-        c.text((10, TOP + 112), ui_message("Status checks keep the installed firmware."), font("ui", 10), MUTED)
+        c.text((10, TOP + 112), ui_message("Connect Scout to set its role, bands and Bluetooth."), font("ui", 9), MUTED,
+               width=W - 20)
 
 
 class ScoutGPIO(Screen):

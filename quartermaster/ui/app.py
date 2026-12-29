@@ -588,11 +588,16 @@ class App:
     def open(self, name):
         if name == "Wardrive":
             return self.start_wardrive()
+        factory_bands = False
+        if name == "Settings" and self.cardputer is True:
+            from quartermaster.ui.scout_gpio import factory_bands_available
+            factory_bands = factory_bands_available(self)
         factory = {"Recon": recon_screens.Recon, "Logs": screens.Logs, "Radio": RadioMenu,
                    "Hardware": screens.Hardware,
                    "Settings": lambda: screens.Settings(diy=bool(self.square), updates=self.updates is not None,
                                                         waveshare=self.waveshare, cardputer=self.cardputer,
-                                                        pi_aio=self.pi_aio is not None),
+                                                        pi_aio=self.pi_aio is not None,
+                                                        scout_factory=factory_bands),
                    "Keys": screens.Keys, "Node": NodeMenu, "Stats": StatsPages}
         self.home()
         self.push(factory[name]())

@@ -161,12 +161,13 @@ def test_usb_route_blocks_all_scout_entry_points(app):
     assert not app.auto_connect_scout()
 
 
-def test_scout_link_has_visible_connector_navigation(app, drawn):
+def test_scout_link_has_no_connector_routing_navigation(app, drawn):
     app.push(scout_link.ScoutLink())
-    assert ("T", "Top connector") in app.screen.hints(app)
+    page = app.screen
+    assert ("T", "Top connector") not in page.hints(app)
     press(app, "T")
-    assert isinstance(app.screen, TopConnector)
-    assert "Requested" in screen_text(app, drawn)
+    assert app.screen is page
+    assert "USB board" not in screen_text(app, drawn)
 
 
 def test_unprepared_scout_route_reserves_before_cap_probe(tmp_path, monkeypatch):
@@ -267,7 +268,7 @@ def test_entry_sets_uart_gps_eligibility_before_worker_starts(tmp_path, monkeypa
     assert seen == [expected_fault] and cfg == before
 
 
-def test_saved_unprepared_scout_has_distinct_status_and_connector_labels(tmp_path, monkeypatch):
+def test_saved_unprepared_scout_has_gpio_status_without_connector_routing(tmp_path, monkeypatch):
     from tests.test_scout_saved_ui import disconnected
     from tests.test_nodes import ONE
     monkeypatch.setattr(scout_gpio.scout_gpio, "configured", lambda **_: True)
@@ -281,12 +282,13 @@ def test_saved_unprepared_scout_has_distinct_status_and_connector_labels(tmp_pat
         actions = screens.NodeDetail.actions(node, app)
         labels = [label for _, label, _ in actions]
         assert len(labels) == len(set(labels))
-        assert ("scout-check", "Scout Cap status", "Check") in actions
-        assert ("connector", "Top connector", "Open") in actions
+        assert "scout-check" not in {row[0] for row in actions}
+        assert ("transport", "GPIO link", "Check") in actions
+        assert "connector" not in {row[0] for row in actions}
         app.push(screens.NodeDetail(ONE))
-        app.screen.index = [key for key, _, _ in actions].index("connector")
+        app.screen.index = [key for key, _, _ in actions].index("transport")
         press(app, "ENTER")
-        assert isinstance(app.screen, TopConnector)
+        assert isinstance(app.screen, scout_link.ScoutLinkStatus)
         assert app.cfg == before and len(rig.bus.ports) == opened
     finally:
         app.nodes.stop()

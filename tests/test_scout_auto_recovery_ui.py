@@ -46,15 +46,12 @@ def test_progress_uses_one_saved_row_and_opens_status_without_connecting(rig, dr
     press(app, "ENTER")
     assert isinstance(app.screen, scout_link.ScoutLink)
     assert label in screen_text(app, drawn)
-    assert app.screen.hints(app) == [("T", "Top connector"), ("Esc", "Back")]
+    assert app.screen.hints(app) == [("Esc", "Back")]
     press(app, "ENTER")
     assert app.screen.worker is None
-    from quartermaster.ui.top_connector import TopConnector
-    monkeypatch.setattr(TopConnector, "prerequisites", lambda *_: (False, "", "unknown"))
-    press(app, "T")
-    assert isinstance(app.screen, TopConnector)
-    press(app, "ENTER")
-    assert isinstance(app.screen, TopConnector)  # Viewing is allowed; changing an active owner is not.
+    page = app.screen
+    press(app, "T", "ENTER")
+    assert app.screen is page and page.worker is None
     assert app.cfg == before and app.gps.snapshot() == gps and len(rig.bus.ports) == ports
 
 

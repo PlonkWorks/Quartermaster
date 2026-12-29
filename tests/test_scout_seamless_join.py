@@ -915,7 +915,7 @@ def test_legacy_disable_api_keeps_marker_busy_and_save_rollback_guards(tmp_path,
     assert scout_gpio.companion_can_disable(app) is False
     assert ("D", "Disable") not in scout_link.ScoutLink().hints(app)
     assert ("D", "Disable") not in scout_link.ScoutLinkStatus(ONE).hints(app)
-    assert ("T", "Top connector") in scout_link.ScoutLinkStatus(ONE).hints(app)
+    assert ("T", "Top connector") not in scout_link.ScoutLinkStatus(ONE).hints(app)
     assert app.disable_scout_companion() is False
     assert app.cfg["scout_companion_enabled"] is True
 
@@ -925,7 +925,7 @@ def test_legacy_disable_api_keeps_marker_busy_and_save_rollback_guards(tmp_path,
     assert scout_gpio.companion_can_disable(app) is True
     assert ("D", "Disable") not in scout_link.ScoutLink().hints(app)
     assert ("D", "Disable") not in scout_link.ScoutLinkStatus(ONE).hints(app)
-    assert ("T", "Top connector") in scout_link.ScoutLink().hints(app)
+    assert ("T", "Top connector") not in scout_link.ScoutLink().hints(app)
 
     # Active recording blocks disable.
     monkeypatch.setattr(type(app), "wardriving", property(lambda self: True))
@@ -982,7 +982,8 @@ def test_visible_connector_request_preserves_live_scout_and_protected_approval(t
         press(app, "D")
         assert isinstance(app.screen, scout_link.ScoutLinkStatus)
         press(app, "T")
-        assert isinstance(app.screen, TopConnector)
+        assert isinstance(app.screen, scout_link.ScoutLinkStatus)
+        app.push(TopConnector())  # Global settings owns routing, not the Scout page.
         press(app, "ENTER")
         assert isinstance(app.screen, screens.Confirm)
         press(app, "ENTER")  # Cancel keeps the connected session and preferences.
