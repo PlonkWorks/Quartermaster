@@ -34,6 +34,23 @@ does not flash firmware, rewrite boot configuration or reboot the device.
 
 ## Changing the hardware
 
+### Header LoRa detection and USB ownership
+
+When **This session** uses the USB-board route, automatic detection does not
+probe a LoRa cap through the header. Opening that LoRa radio also requires the
+hardware switch to confirm the GPIO route. Quartermaster reports **Header USB
+is active** or **Header USB route unavailable** instead of taking over an
+active or unknown USB route. The probe does not turn USB off or restore an old
+switch value afterward.
+
+The saved LoRa choice remains unchanged. To use a header LoRa cap, stop and
+save first, choose the appropriate GPIO-accessory route and follow the hardware
+change procedure below. A pending route change does not override the current
+session. USB LoRa receivers and the separate DIY AIO HAT path do not use this
+header probe. GPS and Wi-Fi scan assignments retain their existing settings.
+
+### Switching accessories
+
 1. Stop and save any recording. Finish any node or flashing operation.
 2. Open **Settings > Top connector**, choose the intended route and read its
    confirmation. Configure C5 Serial as well if that is part of the new setup.

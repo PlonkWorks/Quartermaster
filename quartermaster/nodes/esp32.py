@@ -18,7 +18,7 @@ import threading
 import time
 
 from quartermaster.alerts import dragon_link
-from quartermaster.nodes import companion_channels, observation_timing
+from quartermaster.nodes import aircraft as aircraft_nodes, companion_channels, observation_timing
 from quartermaster.radio import planner
 from quartermaster.radio.wifi import band_of, security_label
 from quartermaster.system import faults, hardware
@@ -123,6 +123,8 @@ def native_capabilities(hello):
             not isinstance(capability, str) for capability in capabilities):
         return ()
     caps = set(capabilities)
+    if aircraft_nodes.aircraft_only(hello):
+        caps.difference_update(("wifi24", "wifi5", "wifi6", "ble"))
     caps.discard("wifi6")  # No supported ESP32 node has a 6 GHz radio.
     board = hello.get("board")
     if not isinstance(board, str) or board not in C5_BOARDS:
@@ -386,9 +388,14 @@ class NodeLink:
         owner = getattr(self.listener, "owner", None)
         generation = getattr(self.listener, "recording_generation", None)
         epoch = (generation, id(owner)) if enabled and owner is not None else None
+        started = getattr(self.listener, "_recording_started", None)
+        if aircraft_nodes.aircraft_only(hello):
+            enabled = enabled and aircraft_nodes.eligible(hello)
+            context = getattr(self.listener, "_aircraft_context", None)
+            epoch, started = context(self) if enabled and context is not None else (None, None)
         clock = self._observation_clock
         if clock.epoch != epoch or clock.identity != identity:
-            clock.reset(epoch, getattr(self.listener, "_recording_started", None), identity)
+            clock.reset(epoch, started, identity)
         return enabled
 
     def _timing_reset(self):
@@ -637,6 +644,30 @@ class NodeLink:
 
     def _fields(self, fields, now, metadata=None):
         kind = fields[0]
+        if kind == "D":
+            self._identity_next = None
+            if self.ready and self.listener is not None and aircraft_nodes.eligible(self.hello):
+                self._timing_context()
+                record = aircraft_nodes.parse_record(fields)
+                if record is None:
+                    self.bad += 1
+                elif self.listener.aircraft_sighting(self, record, now):
+                    # D consumes the ordinary leaf sequence, but stale aircraft
+                    # frames must never be interpreted as a node restart.
+                    priority = (metadata is not None and metadata.get("native_priority_order") is True and
+                                self.transport.startswith("scout-gpio-") and
+                                metadata.get("transport") == self.transport)
+                    if priority:
+                        _, lost, _ = self._scout_sequences.take(record["seq"])
+                        self.lost += lost
+                        self.seq = self._scout_sequences.high
+                    elif self.seq is None or 0 < ((record["seq"] - self.seq) & 0xffffffff) < 0x80000000:
+                        if self.seq is not None:
+                            self.lost += (record["seq"] - self.seq - 1) & 0xffffffff
+                        self.seq = record["seq"]
+            return
+        if kind in ("W", "B", "O", "Q") and aircraft_nodes.aircraft_only(self.hello):
+            return
         timing_metadata = None
         evidence_generation = getattr(self.listener, "recording_generation", None) \
             if self._input_generation is _EVIDENCE_CURRENT else self._input_generation
@@ -972,6 +1003,112 @@ class NodeManager:
         self._shared_channels = SharedChannels(self)
         from quartermaster.nodes.coordination import WirelessCoordination
         self._wireless_coord = WirelessCoordination(self)
+        self._aircraft_store = aircraft_nodes.Store()
+        self._aircraft_feeds = set()
+        self._aircraft_generation = 0
+        self._aircraft_started = None
+
+    def _aircraft_sources(self):
+        """Configured sources on the current physical bridge, not guessed S3 radios."""
+        now = self.clock()
+        sources = {node_id: link for node_id, link in self.links.items()
+                   if self._entry(node_id) is not None and not self._entry(node_id).get("hub") and
+                   not link.closed and aircraft_nodes.eligible(link.hello)}
+        if self.hub_ok and self.hub_link is not None:
+            sources.update({node_id: link for node_id, link in self.air.items()
+                            if node_id not in self.links and link.up(now) and
+                            (self._entry(node_id) or {}).get("wireless") and aircraft_nodes.eligible(link.hello) and
+                            not aircraft_nodes.bridge_problem(link)})
+        return sources
+
+    def aircraft_available(self):
+        with self.lock:
+            return bool(self._aircraft_sources())
+
+    def aircraft_status(self):
+        """Passive readiness; eligibility can start clocks but is not confirmation."""
+        with self.lock:
+            now = self.clock()
+            sources = self._aircraft_sources()
+            ready = sum(link._observation_clock.confirmed_at(now) for link in sources.values())
+            unsupported = [aircraft_nodes.bridge_problem(link) for node_id, link in self.air.items()
+                           if self.hub_ok and link.up(now) and (self._entry(node_id) or {}).get("wireless") and
+                           aircraft_nodes.aircraft_only(link.hello) and aircraft_nodes.bridge_problem(link)]
+            detail = "" if ready else (aircraft_nodes.CLOCK_WAIT if self._aircraft_feeds else aircraft_nodes.CLOCK_IDLE) \
+                if sources else unsupported[0] if unsupported else "Waiting for an aircraft node"
+            return {"present": len(sources) + len(unsupported), "sources": len(sources), "ready": ready,
+                    "unsupported": len(unsupported), "detail": detail}
+
+    def _aircraft_context(self, link):
+        with self.lock:
+            active = self._aircraft_feeds and self._aircraft_sources().get(link.node_id) is link
+            return ((self._aircraft_generation, "aircraft"), self._aircraft_started) if active else (None, None)
+
+    def aircraft_feed(self, owner):
+        """Subscribe to decoded aircraft without opening or claiming a serial port."""
+        with self.lock:
+            if self._stop.is_set():
+                raise RuntimeError("The node manager is stopped")
+            if len(self._aircraft_feeds) >= 4:
+                raise RuntimeError("Too many aircraft consumers")
+            if not self._aircraft_feeds:
+                self._aircraft_generation += 1
+                self._aircraft_started = self.clock()
+                self._aircraft_store.clear()
+            feed = aircraft_nodes.Feed(self, owner, self._aircraft_generation, self.clock())
+            self._aircraft_feeds.add(feed)
+            for link in self._aircraft_sources().values():
+                link._timing_context()
+            self._wake.set()
+            return feed
+
+    def _close_aircraft(self, feed):
+        with self.lock:
+            if feed.closed:
+                return
+            feed.closed = True
+            self._aircraft_feeds.discard(feed)
+            if not self._aircraft_feeds:
+                self._aircraft_generation += 1
+                self._aircraft_started = None
+                self._aircraft_store.clear()
+                for link in self._aircraft_sources().values():
+                    link._timing_context()
+
+    def _aircraft_snapshot(self, feed, now=None):
+        with self.lock:
+            if feed.closed or feed not in self._aircraft_feeds or feed.generation != self._aircraft_generation:
+                return None
+            now = self.clock() if now is None else now
+            if type(now) not in (int, float) or not math.isfinite(now):
+                return None
+            self._aircraft_store.retain(self._aircraft_sources())
+            data = self._aircraft_store.snapshot(now)
+            reports = []
+            for report in data["aircraft"]:
+                if now - report["seen"] < feed.started:
+                    continue
+                if "seen_pos" in report and now - report["seen_pos"] < feed.started:
+                    report = {key: value for key, value in report.items() if key not in ("lat", "lon", "seen_pos")}
+                reports.append(report)
+            return dict(data, aircraft=reports, generation=feed.generation)
+
+    def _aircraft_status(self, feed):
+        with self.lock:
+            store = self._aircraft_store
+            active = not feed.closed and feed in self._aircraft_feeds
+            sources = self._aircraft_sources() if active else {}
+            status = self.aircraft_status() if active else {"ready": 0, "detail": "Waiting for an aircraft node"}
+            return {"sources": len(sources), "connected": bool(sources), "aircraft": len(store.rows) if active else 0,
+                    "ready": status["ready"],
+                    "bad": store.bad, "late": store.late, "dropped": store.dropped,
+                    "detail": status["detail"]}
+
+    def aircraft_sighting(self, link, record, now):
+        with self.lock:
+            if not self._aircraft_feeds or self._aircraft_sources().get(link.node_id) is not link:
+                return False
+            return self._aircraft_store.offer(link.node_id, record, link._observation_clock, now)
 
     def channel_participants(self, owner):
         """Cached accepted native-node plan receipts, never RF-completion claims."""
@@ -1209,6 +1346,8 @@ class NodeManager:
             self._thread.join(timeout=5)
             self._thread = None
         with self.lock:
+            for feed in tuple(self._aircraft_feeds):
+                self._close_aircraft(feed)
             links = list(self.links.values())
             dragons = list(self.dragons.values())
         for link in links:
@@ -1248,6 +1387,8 @@ class NodeManager:
         links = hardware.by_id_links(self.by_id)
         present = {}
         for name in hardware.usb_serial_names(self.sys_tty):
+            if hardware.is_adsbee_serial(name, self.sys_tty):
+                continue
             real = os.path.realpath(str(self.dev / name))
             present[real] = (name, links.get(real, str(self.dev / name)))
         return present
@@ -1520,7 +1661,7 @@ class NodeManager:
         hub is not one: it scans nothing."""
         usb = [node_id for node_id, link in self.links.items() if self._entry(node_id) is not None
                and not self._entry(node_id).get("hub") and link.hello and link.hello["protocol"] == PROTOCOL
-               and self.supported(node_id)]
+               and not aircraft_nodes.aircraft_only(link.hello) and self.supported(node_id)]
         return sorted(usb + self._air_members(self.clock()))
 
     def _air_members(self, now):
@@ -1528,7 +1669,7 @@ class NodeManager:
             return []
         return [node_id for node_id, air in self.air.items() if node_id not in self.links and air.up(now)
                 and air.hello and air.hello["protocol"] == PROTOCOL and (self._entry(node_id) or {}).get("wireless")
-                and self.supported(node_id)]
+                and not aircraft_nodes.aircraft_only(air.hello) and self.supported(node_id)]
 
     def _hub_id(self):
         return next((entry["id"] for entry in self.configured if entry.get("hub")), None)
@@ -1539,6 +1680,8 @@ class NodeManager:
         node_id = self._hub_id()
         hub = self.links.get(node_id) if node_id is not None else None
         if hub is not None and not (hub.hello and hub.hello["protocol"] == PROTOCOL and self.supported(node_id)):
+            hub = None
+        if hub is not None and aircraft_nodes.aircraft_only(hub.hello):
             hub = None
         if hub is self.hub_link:
             return
@@ -1551,6 +1694,7 @@ class NodeManager:
 
     def _drop_air(self, error):
         for node_id, air in self.air.items():
+            self._aircraft_store.drop(node_id)
             self.last[node_id] = self._last_of(air)
             if self.owner is not None and node_id in self.plans:
                 self.left[node_id] = error
@@ -1684,6 +1828,9 @@ class NodeManager:
             if link.closed:
                 return
             previous = link.hello
+            if previous is not None and any(previous.get(key) != hello.get(key)
+                                            for key in ("id", "board", "firmware", "capabilities")):
+                self._aircraft_store.drop(link.node_id)
             changed = previous and (previous["id"] != hello["id"] or previous["board"] != hello["board"])
             if changed and not link.AIR:
                 # Close using the original ID so dictionary keys, plans and port ownership stay consistent.
@@ -1704,6 +1851,8 @@ class NodeManager:
         with self.lock:
             self._wireless_coord.tick()
             node_id, now = link.node_id, self.clock()
+            if aircraft_nodes.aircraft_only(link.hello):
+                return
             if link is self.hub_link:
                 self._hub_heard(link, state, now)
                 return
@@ -1743,6 +1892,9 @@ class NodeManager:
     def restarted(self, link):
         """The node counts its lines from 0 again. A hub has then lost its role and is made a hub again."""
         with self.lock:
+            if aircraft_nodes.aircraft_only(link.hello):
+                self._aircraft_store.drop(link.node_id)
+                link._timing_reset()
             self._wireless_coord.invalidate(link)
             link._control_evidence.clear()
             link._status_evidence = None
@@ -1934,6 +2086,7 @@ class NodeManager:
         with self.lock:
             node_id = link.node_id
             if node_id is not None and self.links.get(node_id) is link:
+                self._aircraft_store.drop(node_id)
                 del self.links[node_id]
                 self.last[node_id] = self._last_of(link)
                 self.given.pop(node_id, None)
@@ -2101,6 +2254,10 @@ class NodeManager:
         if link.hello and link.hello["protocol"] != PROTOCOL:
             protocol = link.hello["protocol"]
             return OLDER if protocol.isdigit() and int(protocol) < int(PROTOCOL) else NEWER
+        if aircraft_nodes.aircraft_only(link.hello):
+            if not aircraft_nodes.eligible(link.hello):
+                return "Unsupported aircraft node capabilities"
+            return aircraft_nodes.bridge_problem(link)
         if entry is not None and entry.get("hub"):
             return self.hub_error
         plan = self.plans.get(node_id)
@@ -2146,6 +2303,8 @@ class NodeManager:
                 "additive": live.additive if live is not None else False,
                 "transport_status": snapshot() if snapshot is not None else last.get("transport_status") if self.allow_scout else None,
                 "capabilities": capabilities,
+                "aircraft_receiver": aircraft_nodes.aircraft_only(hello),
+                "aircraft": sum(1 for source, _ in self._aircraft_store.rows if source == node_id),
                 "ble": bool(entry and entry["ble"]), "led": entry.get("led", "") if entry else "",
                 "wifi_band": entry.get("wifi_band", "auto") if entry else "auto",
                 "wireless": bool(entry and entry.get("wireless")), "hub": hub,
@@ -2257,6 +2416,7 @@ class NodeManager:
         """Take a node out of the settings. The hub forgets a wireless node now, or when it is next plugged in; a hub
         stops being one."""
         with self.lock:
+            self._aircraft_store.drop(node_id)
             if node_id == self._scout_recovery.node_id:
                 self._scout_recovery.cancel(disarm=True)
             entry = self._entry(node_id) or {}
@@ -2286,6 +2446,8 @@ class NodeManager:
                 return
             link = self.links.get(node_id)
             if on:
+                if link is not None and aircraft_nodes.aircraft_only(link.hello):
+                    raise ValueError("An aircraft node cannot be a Wi-Fi hub")
                 if link is not None and "espnow" not in link.hello["capabilities"]:
                     raise ValueError(NO_ESPNOW)
                 if self.key is None:

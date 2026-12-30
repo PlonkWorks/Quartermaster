@@ -54,10 +54,13 @@ SECTIONS = [
         ("adsb", ui_message("Aircraft (ADS-B)"), [("auto", ui_message("Auto")), (True, ui_message("On")), (False, ui_message("Off"))],
          ui_message("Logs aircraft with the selected receiver. Auto listens when it is plugged in. Sent to WDGWars and Wardrift "
          "only.")),
-        ("adsb_source", ui_message("Aircraft source"), [("auto", ui_message("Default (RTL / system)")), ("hackrf", ui_message("HackRF (experimental)"))],
-         ui_message("Default keeps RTL-SDR and existing system feeds. HackRF uses USB HRF mode at 2.4 MS/s; extra CPU and USB load.")),
+        ("adsb_source", ui_message("Aircraft source"), [("auto", ui_message("Default (RTL / system)")), ("hackrf", ui_message("HackRF (experimental)")),
+                                                     ("adsbee", ui_message("ADSBee USB (experimental)"))],
+         ui_message("Default keeps RTL-SDR and system feeds. HackRF uses HRF mode. ADSBee reads decoded aircraft over USB.")),
         ("adsb_hackrf_serial", ui_message("HackRF receiver"), [("", ui_message("Only connected HackRF"))],
          ui_message("Choose the receiver for aircraft. With more than one HackRF, select its serial. No RF amplifier or antenna power.")),
+        ("adsb_adsbee_serial", ui_message("ADSBee receiver"), [("", ui_message("Only connected ADSBee"))],
+         ui_message("Choose a connected ADSBee by its USB serial. GPS stays separate. No firmware changes are made.")),
         ("lora", ui_message("LoRa mesh"), [("auto", ui_message("Auto")), (True, ui_message("On")), (False, ui_message("Off"))],
          ui_message("Logs Meshtastic and MeshCore nodes with a LoRa cap or USB stick, for WDGWars and Wardrift. Auto listens "
          "when one is plugged in.")),
@@ -368,6 +371,9 @@ def load(path=PATH):
     serial = data.get("adsb_hackrf_serial")
     if isinstance(serial, str) and re.fullmatch(r"[0-9a-fA-F]{32}", serial):
         cfg["adsb_hackrf_serial"] = serial.lower()
+    serial = data.get("adsb_adsbee_serial")
+    if isinstance(serial, str) and re.fullmatch(r"[!-~]{1,128}", serial):
+        cfg["adsb_adsbee_serial"] = serial
     # Sending on LoRa is off unless the file says a plain true, and the power is one of the three offered.
     cfg["lora_tx"] = data.get("lora_tx") is True
     if data.get("lora_tx_dbm") in (10, 17, 22) and type(data["lora_tx_dbm"]) is int:

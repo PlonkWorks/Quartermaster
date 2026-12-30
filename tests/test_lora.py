@@ -77,7 +77,7 @@ class Chip:
     def __init__(self, monkeypatch, tmp_path, expander_id=0xA2, gpio_error=None, modules=True):
         self.supply, self.mux, self.spi_path = tmp_path / "supply", tmp_path / "mux", tmp_path / "spidev0.1"
         self.supply.write_text("0")
-        self.mux.write_text("1")
+        self.mux.write_text("0")  # Legitimate header LoRa owns a GPIO route, never active USB.
         self.spi_path.write_text("")
         self.expander = {0x01: expander_id, 0x03: 0x40, 0x05: 0xC0, 0x07: 0x0F}
         self.registers, self.sent, self.irq, self.packet = {}, [], 0, b""
@@ -232,7 +232,7 @@ def test_the_radio_is_powered_for_lora_and_the_gps_never_cuts_that_power(monkeyp
     assert radio.receive(0) is None and radio.counts["header_errors"] == 1
     radio.close()
     radio.close()
-    assert chip.supply.read_text() == "0" and chip.mux.read_text() == "1"
+    assert chip.supply.read_text() == "0" and chip.mux.read_text() == "0"
     assert chip.expander == {0x01: 0xA2, 0x03: 0x40, 0x05: 0xC0, 0x07: 0x0F}
     assert chip.released == chip.spi_closed == chip.bus_closed == 1 and chip.sent[-1] == 0x80
     with pytest.raises(sx1262.RadioError):
@@ -280,7 +280,7 @@ def test_a_cap_that_is_not_there_or_not_usable_is_left_as_it_was(monkeypatch, tm
     with pytest.raises(sx1262.RadioError) as raised:
         chip.radio().open(US[0])
     assert str(raised.value) == state
-    assert chip.supply.read_text() == "0" and chip.mux.read_text() == "1" and chip.sent == []
+    assert chip.supply.read_text() == "0" and chip.mux.read_text() == "0" and chip.sent == []
     assert chip.expander == {0x01: chip.expander[0x01], 0x03: 0x40, 0x05: 0xC0, 0x07: 0x0F}
 
 

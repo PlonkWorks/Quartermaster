@@ -4,7 +4,7 @@ import time
 
 from quartermaster.system.language import message as ui_message
 from quartermaster import __version__
-from quartermaster.aircraft import hackrf
+from quartermaster.aircraft import adsbee, hackrf
 from quartermaster.alerts import recon
 from quartermaster.online import accounts
 from quartermaster.system import config, hardware
@@ -106,6 +106,9 @@ class Settings(Screen, ListMixin):
         if key == "adsb_hackrf_serial":
             serial = app.cfg.get(key, "")
             return "…" + serial[-8:] if serial else ui_message("Only connected HackRF")
+        if key == "adsb_adsbee_serial":
+            serial = app.cfg.get(key, "")
+            return "…" + serial[-8:] if serial else ui_message("Only connected ADSBee")
         if key == "system_clock":
             from quartermaster.ui.screens.system_clock import clock_label
             return clock_label(app)
@@ -188,7 +191,7 @@ class Settings(Screen, ListMixin):
                 return ui_message("the wardrive")
             if getattr(app.recon, "state", "") == "stopping":
                 return ui_message("Recon")
-        if key in ("adsb_source", "adsb_hackrf_serial") and app.sky is not None:
+        if key in ("adsb_source", "adsb_hackrf_serial", "adsb_adsbee_serial") and app.sky is not None:
             return ui_message("the aircraft viewer")
         if app.wardriving and key in self.WHILE_SCANNING:
             return ui_message("the wardrive")
@@ -306,6 +309,20 @@ class Settings(Screen, ListMixin):
             choices = [("", ui_message("Only connected HackRF"), ui_message("Requires exactly one HackRF"))]
             choices += [(item["serial"], ui_message("HackRF …") + item["serial"][-8:], item["label"])
                         for item in hackrf.devices()]
+            selected = app.cfg.get(name, "")
+            if selected and selected not in {row[0] for row in choices}:
+                choices.append((selected, "…" + selected[-8:] + ui_message(" (unplugged)"), ui_message("Saved receiver")))
+            app.push(Picker(label, choices, selected, lambda value: app.change(name, value)))
+        elif name == "adsb_adsbee_serial" and not self.locked(app, name):
+            choices = [("", ui_message("Only connected ADSBee"), ui_message("Requires exactly one ADSBee"))]
+            found = adsbee.devices()
+            for item in found:
+                try:
+                    serial = adsbee.serial_number(item.get("serial", ""))
+                    adsbee.select_device(found, serial)
+                except (adsbee.Unavailable, ValueError):
+                    continue
+                choices.append((serial, "ADSBee …" + serial[-8:], item["label"]))
             selected = app.cfg.get(name, "")
             if selected and selected not in {row[0] for row in choices}:
                 choices.append((selected, "…" + selected[-8:] + ui_message(" (unplugged)"), ui_message("Saved receiver")))

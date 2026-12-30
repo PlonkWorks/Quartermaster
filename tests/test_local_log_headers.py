@@ -92,8 +92,8 @@ def test_normal_and_mixed_lists_keep_the_existing_upload_header(
             assert header == [expected, "Automatic" if automatic else "Manual"]
             assert LOCAL not in header
             assert {"WiGLE", "WDG", "DRIFT"}.issubset({text for _, text, _ in found})
-            expected_send = [("U", "Upload all saved")] if kind == "all" else \
-                [] if entry.get("local") else [("U", "Upload this log")]
+            expected_send = [("U", "Upload all")] if kind == "all" else \
+                [] if entry.get("local") else [("U", "Upload")]
             assert [(key, label) for key, label in app.screen.hints(app) if key == "U"] == expected_send
             if entry.get("local"):
                 assert entry["path"] not in app.uploader.logs() and uploads.sites(entry["name"]) == ()

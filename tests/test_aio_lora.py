@@ -14,6 +14,7 @@ from tests.test_lora import Chip, US
 class AioChip(Chip):
     def __init__(self, monkeypatch, tmp_path, *, version=2, labels=None, claim_error=None, spi_error=None):
         super().__init__(monkeypatch, tmp_path)
+        self.mux.write_text("1")  # DIY AIO must leave unrelated Cardputer controls alone.
         self.root = tmp_path / "dev"
         self.root.mkdir()
         self.spi_path = self.root / "spidev1.0"

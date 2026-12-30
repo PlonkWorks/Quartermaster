@@ -230,7 +230,7 @@ def test_an_empty_list_offers_only_the_keys_that_do_something(tmp_path):
     Viewer.folder.mkdir()
     (Viewer.folder / "quartermaster_20261118-110640.track.csv").write_text("time\n")
     assert [screen.hints(app) for screen in lists] == [
-        [("OK", "Details"), ("U", "Upload all saved"), ("Tab", "Type"), ("S", "Sites"), ("Esc", "Back")],
+        [("OK", "Details"), ("U", "Upload all"), ("T", "To…"), ("Tab", "Type"), ("S", "Sites"), ("Esc", "Back")],
         [("A", "Add"), ("D", "Remove"), ("Esc", "Back")], [("A", "Add"), ("D", "Remove"), ("Esc", "Back")],
         [("D", "Remove"), ("Esc", "Back")], [("U", "Upload logs"), ("D", "Delete"), ("F/X", "Move"), ("Esc", "Back")]]
 

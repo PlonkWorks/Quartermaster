@@ -72,13 +72,15 @@ def test_saved_scout_always_has_gpio_check_and_own_controls(rig, monkeypatch, dr
 
 
 @pytest.mark.parametrize("hub", [False, True])
-def test_live_status_refresh_preserves_scanner_or_hub_owner(rig, monkeypatch, drawn, hub):
+@pytest.mark.parametrize("activity", ["", "Stop the wardrive first", "Stop Recon first"])
+def test_live_status_refresh_preserves_scanner_or_hub_owner(rig, monkeypatch, drawn, hub, activity):
     app, rig = rig
     node = app.nodes.node(ONE)
-    node.update(connected=True, hub=hub, hub_ready=hub, transport="scout-gpio-sync2w-v1",
+    node.update(connected=True, error="", hub=hub, hub_ready=hub, transport="scout-gpio-sync2w-v1",
                 transport_status={"sampled_at": time.monotonic(), "received": 7, "queued": 0})
     original = app.nodes.node
     monkeypatch.setattr(app.nodes, "node", lambda ident: node if ident == ONE else original(ident))
+    monkeypatch.setattr(app, "flash_blocked", lambda: activity)
     before, gps, opened = deepcopy(app.cfg), app.gps.snapshot(), len(rig.bus.ports)
     with monkeypatch.context() as patch:
         forbid_io(patch, app)
@@ -86,6 +88,9 @@ def test_live_status_refresh_preserves_scanner_or_hub_owner(rig, monkeypatch, dr
         app.push(page)
         assert "Top connector · Live" in screen_text(app, drawn)
         press(app, "R", "ENTER", "T")
+        text = " ".join(screen_text(app, drawn).split())
+        assert "The existing Scout connection is unchanged." in text
+        assert "Stop the wardrive first" not in text and "Stop Recon first" not in text
         assert app.screen is page and ("OK", "Connect C5") not in page.hints(app)
         assert app.cfg == before and app.gps.snapshot() == gps and len(rig.bus.ports) == opened
         actions = screens.NodeDetail.actions(node, app)

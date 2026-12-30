@@ -103,7 +103,7 @@ def main(argv=None, *, scout_profile=None):
         elif board.active:
             print("top   %s selected; Cap/Grove UART and LoRa cap probes paused" % board.label)
         elif cardputer:
-            cap = sx1262.Cap()
+            cap = sx1262.Cap(usb_selected=scout_route.usb_wanted(cfg, mode=connector_mode))
             cap.start()
             cap.wait(10)
             print("lora  Cap LoRa-1262: %s" % ("found" if cap.found else sx1262.WORDS.get(cap.state, cap.state)))

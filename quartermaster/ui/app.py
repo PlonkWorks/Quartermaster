@@ -11,7 +11,7 @@ import time
 from PIL import Image
 
 from quartermaster.system.language import message as ui_message
-from quartermaster.aircraft import adsb, hackrf, skyview
+from quartermaster.aircraft import adsb, adsbee, hackrf, skyview
 from quartermaster.alerts import drive_watch, tones
 from quartermaster.lora import mesh, radios, session as lora_session, sx1262, topusb
 from quartermaster.logbook.wifi_names import NameHistory
@@ -66,6 +66,8 @@ def serial_ports(sys_tty=hardware.SYS_TTY, dev=Path("/dev"), by_id=hardware.BY_I
     links = hardware.by_id_links(by_id)
     found = []
     for name in hardware.usb_serial_names(sys_tty):
+        if hardware.is_adsbee_serial(name, sys_tty):
+            continue
         usb_id = hardware.usb_id_of(name, sys_tty)
         if usb_id != hardware.NODE_NATIVE and usb_id not in hardware.NODE_BRIDGES:
             continue
@@ -87,6 +89,7 @@ class HardwareWatch:
         self.serial_ports = []
         self.sdr, self.decoder, self.sky_use = [], "", ""
         self.hackrfs, self.hackrf_tools = [], None
+        self.adsbees = []
         self.power = None
         self.hub_power = lambda: False
         self.battery, self._battery_read = None, 0.0
@@ -116,6 +119,7 @@ class HardwareWatch:
             self.sky_use = adsb.in_use() if self.sdr else ""
             self.hackrfs = hackrf.devices()
             self.hackrf_tools = adsb.find_hackrf_tools() if self.hackrfs else None
+            self.adsbees = hardware.adsbee_receivers()
             found = hardware.stalled_usb_adapters()
             self.power = powerguard.usb_load(hubs_powered=self.hub_power())
         except OSError:
@@ -429,7 +433,10 @@ class App:
         self.fox = None
         self.viewer_factory = viewer or (lambda: skyview.Viewer(
             root, gps, drive=lambda: self.drive if self.wardriving else None, diy=bool(self.square),
-            source=self.cfg.get("adsb_source", "auto"), serial=self.cfg.get("adsb_hackrf_serial", "")))
+            source=self.cfg.get("adsb_source", "auto"), serial=self.cfg.get("adsb_hackrf_serial", ""),
+            adsbee_serial=self.cfg.get("adsb_adsbee_serial", ""),
+            node_feed_factory=(lambda: self.nodes.aircraft_feed(self.sky))
+            if callable(getattr(self.nodes, "aircraft_feed", None)) else None))
         self.sky = None
         self.stick_factory = stick or stick_runner.Broker
         self.sticks = None              # what runs a tool on the RTL-SDR stick, made when the first one is asked for
@@ -775,10 +782,10 @@ class App:
             self.toast(ui_message("Scout preference saved; scanning requires a verified link"), GOLD, 5)
             self.stale()
             return
-        if key in ("adsb_source", "adsb_hackrf_serial"):
+        if key in ("adsb_source", "adsb_hackrf_serial", "adsb_adsbee_serial"):
             if self.wardriving or self.sky is not None:
                 return self.toast(ui_message("Stop the wardrive and close Aircraft before changing its receiver"), AMBER, 5)
-            if key == "adsb_source" and value not in ("auto", "hackrf"):
+            if key == "adsb_source" and value not in ("auto", "hackrf", "adsbee"):
                 return
             if key == "adsb_hackrf_serial" and not isinstance(value, str):
                 return
@@ -787,6 +794,13 @@ class App:
                     value = hackrf.serial_number(value)
                 except ValueError:
                     return self.toast(ui_message("Choose a connected HackRF receiver"), AMBER, 5)
+            if key == "adsb_adsbee_serial":
+                if not isinstance(value, str):
+                    return
+                try:
+                    value = adsbee.serial_number(value) if value else ""
+                except ValueError:
+                    return self.toast(ui_message("Choose a connected ADSBee receiver"), AMBER, 5)
         if self.companion_top_reserved and key in ("top_usb", "top_board", "top_module"):
             return self.toast(ui_message("Paused") + " · Pingequa Companion", AMBER, 5)
         if key in ("top_board", "top_module"):
@@ -853,6 +867,12 @@ class App:
             self.cfg["top_port"] = "gps"
             self.save()
         if key == "top_usb":
+            cap = self.cap.cap
+            # Keep the legacy Auto toggle consistent with the selected route.
+            # An already detected LoRa cap still holds its existing pins.
+            cap.usb_selected = bool(value) and cap.state != sx1262.FOUND
+            if not value and cap.state in (sx1262.USB_ACTIVE, sx1262.USB_UNKNOWN):
+                cap.state = sx1262.ABSENT if self.cfg.get("lora", "auto") is not False else sx1262.OFF
             self.top_usb.set(value)
             if self.top_usb.held:
                 self.toast(ui_message("A LoRa cap is fitted. It uses these pins."), AMBER, 5)
@@ -1661,6 +1681,11 @@ class App:
         if self.cardputer:
             from quartermaster.nodes.scout_route import usb_wanted
             self.top_usb.want = usb_wanted(self.cfg, mode=self._top_connector_effective)
+            # This route belongs to USB even before its switch is enabled.
+            # Suppress header LoRa only; USB LoRa sticks remain eligible.
+            self._cap.cap.usb_selected = self.top_usb.want
+            if self.top_usb.want and not reserved:
+                self._cap.cap.state = sx1262.USB_ACTIVE
         else:
             self.top_usb.want = bool(self.cfg.get("top_usb"))
 
@@ -1940,12 +1965,17 @@ class App:
             self.recon.stop()
             self.dirty = True
 
-    def upload_now(self, name=None):
+    def upload_now(self, name=None, *, service=None):
+        if service is not None:
+            if service not in uploads.SERVICES:
+                raise ValueError("Unknown upload service")
+            if not accounts.configured(self.accounts(), service):
+                return self.toast(ui_message("Save the %s key first") % accounts.SERVICE_NAMES[service], AMBER, 4)
         if not accounts.ready(self.accounts()):
             return self.toast(ui_message("Add a key first under Settings > Keys"), AMBER, 4)
         if not self.upload_status(fresh=True)["files"]:
             return self.toast(ui_message("There are no finished logs to send yet"), AMBER)
-        queued = self.uploader.send_again(name)
+        queued = self.uploader.send_again(name) if service is None else self.uploader.send_again(name, service=service)
         self.stale()
         if type(queued) is int:
             if not queued:

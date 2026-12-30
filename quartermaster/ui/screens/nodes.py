@@ -42,6 +42,10 @@ def node_status(value):
         ui_message('Not heard for 30 s. Out of range or off?'),
         ui_message('Not on this hub. Add it again.'),
         ui_message('Needs a firmware update to be a hub'),
+        ui_message('Aircraft relay firmware required'),
+        ui_message('Scout aircraft forwarding is not supported yet'),
+        ui_message('Waiting for aircraft clock confirmation'),
+        ui_message('Start aircraft reception to check source timing'),
         ui_message('Could not start as a hub. Plug it in again.'),
         ui_message('Quartermaster takes up to %d nodes'),
         ui_message('Quartermaster takes up to %d plugged-in nodes'),
@@ -154,6 +158,8 @@ def foreign(node):
 
 def board_name(node):
     board = node.get("board") or ""
+    if board in ("adsbee-s3", "adsbee-s", "adsbee"):
+        return "ADSBee"
     return foreign(node) or BOARD_NAMES.get(board) or CHIP_NAMES[chip_of(board)]
 
 
@@ -205,7 +211,7 @@ def companion_firmware(node):
 
 def old_firmware(node):
     """True when the firmware that came with Quartermaster is newer than the node's."""
-    if foreign(node):
+    if foreign(node) or node.get("aircraft_receiver") or node.get("board") in ("adsbee-s3", "adsbee-s", "adsbee"):
         return False
     if companion_firmware(node):
         # Companion and Quartermaster Node have independent version families.
@@ -571,6 +577,8 @@ class NodeDetail(Screen, ListMixin):
             return [("forget" if node["wireless"] else "remove", ui_message("Remove"), "")]
         air = node["wireless"] and not node["port"]
         actions = [("name", ui_message("Name"), node["name"])]
+        if node.get("aircraft_receiver"):
+            return actions + [("forget" if node["wireless"] else "remove", ui_message("Remove"), "")]
         if app is not None and getattr(app, "cardputer", False) is True:
             from quartermaster.ui.scout_gpio import reconnect_available, recovery_required, recovery_view, saved_gpio_available
             automatic = recovery_view(app, node)
@@ -675,6 +683,8 @@ class NodeDetail(Screen, ListMixin):
             left, tint = node_status(node["error"]), AMBER
         elif node["hub"] and node["hub_ready"]:
             left, tint = ui_message("Hub for %s") % plural(node["wireless_nodes"], "wireless node"), TEXT
+        elif node.get("aircraft_receiver"):
+            left, tint = ui_message("Aircraft (ADS-B)"), TEXT
         elif node["plan_channels"]:
             left, tint = channels_text(node), TEXT
         elif node.get("in_use") and {"wifi24", "wifi5"} & set(node.get("capabilities", ())):
@@ -683,7 +693,8 @@ class NodeDetail(Screen, ListMixin):
             left, tint = ui_message("Channels are shared out when a scan starts"), FAINT
         right = []
         if node["connected"] and not node["hub"]:
-            right.append(plural(node["networks"], "network"))
+            right.append(ui_message("%d aircraft") % node.get("aircraft", 0) if node.get("aircraft_receiver") else
+                         plural(node["networks"], "network"))
         if air:
             right.append(link_text(node))
         elif node["last_heard"] is not None:
@@ -1069,6 +1080,10 @@ def flash_targets(app):
         if not node["connected"] or not node["port"] or node.get("top_port"):
             continue
         port = ports.pop(os.path.realpath(node["port"]), None)
+        if node.get("aircraft_receiver") or node.get("board") in ("adsbee-s3", "adsbee-s", "adsbee"):
+            # Consuming the port also prevents its rediscovery as a blank ESP32.
+            # Aircraft firmware must not be overwritten with scanner firmware.
+            continue
         if companion_firmware(node):
             # The bundled image is Scout-specific. A detached native-USB Scout
             # can be reinstalled explicitly; generic Companion boards cannot.

@@ -104,6 +104,17 @@ A practical limit is **about 4 to 6 Wi-Fi adapters**. All USB devices share one 
 
 To scale further, add [nodes](nodes.md). Each node scans its own share of the channels. Wireless nodes run on their own battery, so they take no power from the Cardputer at all.
 
+## Header power when route status is unavailable
+
+On CardputerZero, a USB board on the top connector depends on its 5 V rail. If Quartermaster enabled
+that rail, cleanup now leaves it on when USB/GPIO route status is unavailable instead of assuming it is
+safe to remove power. A confirmed GPIO route permits the normal restoration after the last session
+owner releases it. Other rails and power enabled outside that session keep their existing behavior.
+
+This is a conservative cleanup safeguard. It may leave top power on until the route can be checked or
+the device is powered down; it is not evidence that a power interruption caused a particular USB drop.
+The DIY Pi's separate power and HAT configuration are unchanged.
+
 ## On a DIY Raspberry Pi
 
 **Powering the Pi.** A Pi has no battery of its own. Run it from a power supply, or from a USB battery that gives enough current for the Pi and everything plugged into it. See [First start](first-start.md#on-a-diy-raspberry-pi) for what Quartermaster shows about a battery on a Pi.

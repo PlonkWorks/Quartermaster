@@ -400,12 +400,13 @@ class ScoutLinkStatus(Screen):
         sampled = (node.get("transport_status") or {}).get("sampled_at")
         fresh = type(sampled) in (int, float) and math.isfinite(sampled) and 0 <= time.monotonic() - sampled <= 5
         automatic = scout_gpio.recovery_view(app, node or None)
+        interrupted = scout_gpio.recovery_required(app, node or None)
         link = ui_message("Not connected")
         if usb:
             link = ui_message("USB connection")
         elif automatic:
             link = automatic["word"]
-        elif scout_gpio.recovery_required(app, node or None):
+        elif interrupted:
             link = ui_message("Interrupted")
         elif node.get("connected"):
             link = ui_message("Live") if fresh else ui_message("Waiting for status")
@@ -418,11 +419,26 @@ class ScoutLinkStatus(Screen):
             c.text((10, y), label, font("ui", 10), MUTED)
             c.text((98, y), value, font("bold", 10), color, width=W - 108)
         action = self.connection_action(app)
-        detail = reason or scout_gpio.blocked(app, recovery=scout_gpio.recovery_required(app, node or None),
-                                             allow_preempt_auto=True) or (
-            ui_message("The existing Scout connection is unchanged.") if node.get("connected") else
+        expected = getattr(getattr(app, "_scout_profile", None), "expected_factory_id", None)
+        identity_ok = (not node.get("wireless") and node.get("board") == "scout-c5" and
+                       (expected is None or expected == node.get("id")))
+        live = (ready and fresh and node.get("connected") and not usb and identity_ok and
+                not node.get("error") and not interrupted and
+                (not automatic or automatic.get("state") == "connected"))
+        blocker = "" if reason else scout_gpio.blocked(app, recovery=interrupted, allow_preempt_auto=True)
+        # Only activity-only connection blockers are irrelevant to this verified
+        # live link. A worker or another owner can still require attention.
+        if live and blocker in (ui_message("Stop the wardrive first"), ui_message("Stop Recon first")):
+            blocker = ""
+        detail = reason or blocker or (
+            automatic["detail"] if automatic and not live else
+            ui_message("Scout link needs recovery before reconnecting.") if interrupted else
+            _format_error(node.get("error")) or (
+            ui_message("Scout link unavailable") if node.get("connected") and not identity_ok else
+            ui_message("The existing Scout connection is unchanged.") if live else
+            ui_message("Waiting for status") if node.get("connected") else
             ui_message("Press OK to connect the reviewed node firmware.") if action else
-            _format_error(node.get("error")) or ui_message("Enable Scout GPIO setup first"))
+            ui_message("Enable Scout GPIO setup first")))
         for index, line in enumerate(c.wrap(detail, W - 20, font("ui", 10))[:3]):
             c.text((10, TOP + 79 + index * 12), line, font("ui", 10), MUTED if ready else AMBER)
         c.text((10, TOP + 119), ui_message("This check does not change pins or connect the C5."), font("ui", 9), MUTED,
