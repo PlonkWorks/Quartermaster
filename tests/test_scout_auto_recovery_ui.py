@@ -30,7 +30,7 @@ def rig(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("state,label", [("waiting", "Waiting for lease"), ("recovering", "Reconnecting…")])
-def test_progress_uses_one_saved_row_and_opens_status_without_connecting(rig, drawn, state, label):
+def test_progress_uses_one_saved_row_and_opens_status_without_connecting(rig, drawn, monkeypatch, state, label):
     app, rig, snapshot = rig
     snapshot["state"] = state
     before, gps, ports = deepcopy(app.cfg), app.gps.snapshot(), len(rig.bus.ports)
@@ -49,6 +49,9 @@ def test_progress_uses_one_saved_row_and_opens_status_without_connecting(rig, dr
     assert app.screen.hints(app) == [("Esc", "Back")]
     press(app, "ENTER")
     assert app.screen.worker is None
+    page = app.screen
+    press(app, "T", "ENTER")
+    assert app.screen is page and page.worker is None
     assert app.cfg == before and app.gps.snapshot() == gps and len(rig.bus.ports) == ports
 
 

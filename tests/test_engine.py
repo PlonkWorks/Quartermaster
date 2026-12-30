@@ -522,7 +522,9 @@ def test_an_all_day_drive_makes_room_in_memory_and_still_summarizes_every_device
     clock[0] += 600
     drive._wifi_sink(heard[25:], ADAPTERS[0])
     drive._tidy()
-    assert len(drive.tracker.devices) == 15 and drive.status()["wifi"] == 40     # the 25 left behind are let go
+    # Recent arrivals also obey the rich-state budget; the disk summary keeps
+    # retired visits rather than leaving all 15 recent records resident.
+    assert len(drive.tracker.devices) == 8 and drive.status()["wifi"] == 40
     clock[0] += 600
     drive._wifi_sink(heard[:1], ADAPTERS[0])                                     # heard again: logged as new
     drive.stop()
@@ -1100,10 +1102,12 @@ def test_rows_that_were_lost_are_what_is_said_whatever_else_went_wrong(tmp_path,
         return real(path, *args, **kwargs)
 
     def left_behind(found):
-        drive._wifi_sink(found, ADAPTERS[0])
-        clock[0] += 600
         with monkeypatch.context() as patch:
             patch.setattr(os, "open", no_room)
+            # Pressure retirement also happens at the scan-batch boundary.
+            # Reject its append there, not only on the later upkeep pass.
+            drive._wifi_sink(found, ADAPTERS[0])
+            clock[0] += 600
             drive._tidy()
     left_behind(heard[:30])
     assert (drive.error, drive.failed) == ("", "Cannot write the summary: No space left on device")
@@ -1111,6 +1115,13 @@ def test_rows_that_were_lost_are_what_is_said_whatever_else_went_wrong(tmp_path,
     drive._sync()
     on_a_card(drive.writer, room=0, error=OSError(5, "Input/output error"))
     drive._wifi_sink(heard[30:60], ADAPTERS[0])
+    # Summary storage recovered for this batch. Its accepted retirement rows
+    # remain useful evidence even when the separate main-log buffer later fails.
+    aside = drive._aside
+    fragment = aside.read_bytes()
+    retired = list(csv.reader(io.StringIO(fragment.decode("utf-8"))))
+    assert [row[0] for row in retired] == [net["bssid"].lower() for net in heard[:52]]
+    assert all(len(row) == len(engine.SUMMARY_COLUMNS) and row[9:11] == ["1", "1"] for row in retired)
     later(5)
     drive._sync()
     assert drive.error == drive.failed == "Cannot write the log: Input/output error" and drive.rows == 30
@@ -1119,7 +1130,10 @@ def test_rows_that_were_lost_are_what_is_said_whatever_else_went_wrong(tmp_path,
     monkeypatch.setattr(os, "open", no_room)
     drive.stop()
     assert (drive.error, drive.failed) == ("", "Cannot write the log: Input/output error")
-    assert len(drive.log_paths) == 2 and set((tmp_path / "logs").iterdir()) == set(drive.log_paths)
+    assert len(drive.log_paths) == 2
+    assert [len(whole(path)) for path in drive.log_paths] == [30, 30]
+    assert aside.read_bytes() == fragment
+    assert set((tmp_path / "logs").iterdir()) == set(drive.log_paths) | {aside}
 
 
 def test_a_folder_that_cannot_be_put_on_disk_does_not_stop_the_log(tmp_path, monkeypatch):
@@ -1244,7 +1258,11 @@ def test_a_long_noisy_drive_keeps_only_the_closest_and_furthest_row_of_each_devi
             drive._tidy()
     journal = wigle.journal_path(drive.log_path)
     assert journal.exists() and not drive.log_path.exists() and drive.status()["rows"] > 0
-    assert len(drive.tracker.devices) < 45 == drive.status()["wifi"] + drive.status()["ble"]
+    assert len(drive.tracker.devices) <= 30
+    # This deliberately undersized budget retires even recently heard records.
+    # Returning identities keep the established live-visit counting semantics;
+    # the saved rows below must still deduplicate to exactly 45 identities.
+    assert drive.status()["wifi"] + drive.status()["ble"] == drive.tracker.made >= 45
     # This simulation advances event time, not the writer's monotonic sync clock.
     # Flush explicitly before inspecting disk instead of relying on Python's buffer size.
     drive.writer.sync(force=True)
@@ -1254,11 +1272,16 @@ def test_a_long_noisy_drive_keeps_only_the_closest_and_furthest_row_of_each_devi
     assert len(rows) == drive.rows == drive.status()["rows"] and not journal.exists()
     assert [row[3] for row in rows] == sorted(row[3] for row in rows)
     found = per_device(rows)
-    assert set(found) == set(seen) and all(len(kept) <= 2 for kept in found.values())
+    assert len(found) == 45 and set(found) == set(seen) and all(len(kept) <= 2 for kept in found.values())
     for key, kept in found.items():
         assert sorted(as_points(kept)) == sorted(expected_ends(seen[key])), key
     summary = summary_of(drive.log_path)
-    assert {(row["Type"], row["MAC"]): int(row["LogRows"]) for row in summary} == {k: len(v) for k, v in found.items()}
+    counts = {}
+    for row in summary:
+        key = row["Type"], row["MAC"]
+        counts[key] = counts.get(key, 0) + int(row["LogRows"])
+    assert len(summary) == drive.tracker.made
+    assert counts == {k: len(v) for k, v in found.items()}
     assert sorted(path.name for path in (tmp_path / "logs").iterdir()) == [
         "quartermaster_20261118-110640.performance.json", "quartermaster_20261118-110640.summary.csv",
         "quartermaster_20261118-110640.wigle.csv"]
@@ -2414,6 +2437,7 @@ def test_a_wardrive_thrown_away_takes_its_aircraft_mesh_and_alert_files_with_it(
     drive._wifi_sink([dict(NET)], ADAPTERS[0])
     first = drive.watch
     first._write({"alert": 1})
+    assert first.idle(3)
     other = first.log_path.with_name("drive_20250101-000000.jsonl")
     other.write_text("{}\n")
     drive.set_alerts({"drive_alerts": False})
@@ -2421,6 +2445,7 @@ def test_a_wardrive_thrown_away_takes_its_aircraft_mesh_and_alert_files_with_it(
     drive.set_alerts({"drive_alerts": True})
     second = drive.watch
     second._write({"alert": 2})
+    assert second.idle(3)
     assert second is not first and second.log_path != first.log_path
     assert first.log_path.exists() and second.log_path.exists() and SkyStub.made[0].journal.exists()
     drive.discard()
@@ -2435,6 +2460,7 @@ def test_alerts_an_earlier_wardrive_wrote_stay_when_one_begun_in_the_same_second
     shared.parent.mkdir(parents=True)
     shared.write_text('{"alert": "earlier"}\n')
     drive.watch._write({"alert": "this wardrive"})
+    assert drive.watch.idle(3)
     assert shared.read_text().count("\n") == 2
     drive.discard()
     assert shared.read_text() == '{"alert": "earlier"}\n' and not drive.failed

@@ -201,7 +201,7 @@ def test_a_frequency_can_be_typed_and_a_wrong_one_is_asked_again(tmp_path, drawn
     assert app.screen is screen
     press(app, "O")
     assert [option[1] for option in app.screen.options] == [
-        "Listen", "Presets", "Type a frequency", "Mode", "Step", "Gain", "Volume", "Record", "Recordings"]
+        "Listen", "Presets", "Type a frequency", "Mode", "Step", "Gain", "Volume", "Mute", "Record", "Recordings"]
     press(app, "DOWN", "DOWN", "ENTER")
     assert isinstance(app.screen, screens.TextInput)
     typed(app, "446.00625")
@@ -422,7 +422,7 @@ def test_the_list_of_commands_does_what_it_said_when_it_was_opened(tmp_path):
     app = listen_app(tmp_path, hw=SkyHardware(sdr=False))
     screen = open_listen(app)
     press(app, "O")
-    assert app.screen.options[0][:2] == ("listen", "Listen") and app.screen.options[7][:2] == ("record_on", "Record")
+    assert app.screen.options[0][:2] == ("listen", "Listen") and app.screen.options[8][:2] == ("record_on", "Record")
     stops = []
     screen.stop = lambda app: stops.append(1)
     screen.job = SimpleNamespace(over=False)
@@ -431,10 +431,10 @@ def test_the_list_of_commands_does_what_it_said_when_it_was_opened(tmp_path):
     press(app, "ENTER")
     assert stops == [], "it began to play while the list was open: Listen does not stop it"
     press(app, "O")
-    assert app.screen.options[0][:2] == ("stop", "Stop") and app.screen.options[7][:2] == ("record_off",
+    assert app.screen.options[0][:2] == ("stop", "Stop") and app.screen.options[8][:2] == ("record_off",
                                                                                          "Stop recording")
     screen.session.recording = False
-    for _ in range(7):
+    for _ in range(8):
         press(app, "DOWN")
     press(app, "ENTER")
     assert stops == [False], "the recording ended by itself meanwhile: Stop recording starts no new one"

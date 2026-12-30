@@ -84,7 +84,7 @@ def test_filtered_upload_uses_the_selected_radio_log(tmp_path, monkeypatch, kind
     requested = []
     monkeypatch.setattr(app, "upload_now", lambda name=None: requested.append(name))
     app.push(screens.Logs(kind))
-    assert ("U", "Upload this log") in app.screen.hints(app)
+    assert ("U", "Upload") in app.screen.hints(app)
     press(app, "U")
     assert requested == [paths[kind].name]
 
@@ -100,7 +100,7 @@ def test_all_logs_upload_remains_available_when_local_row_is_highlighted(tmp_pat
     monkeypatch.setattr(app, "upload_now", lambda name=None: requested.append(name))
     app.push(screens.Logs())
     app.screen.index = len(files) - 1
-    assert ("U", "Upload all saved") in app.screen.hints(app)
+    assert ("U", "Upload all") in app.screen.hints(app)
     press(app, "U")
     assert requested == [None]
     assert set(paths) == {"wifi", "aircraft", "mesh"}
@@ -111,10 +111,10 @@ def test_individual_log_hints_distinguish_initial_upload_and_rejected_retry(tmp_
     paths = saved_files(app)
     entry = next(item for item in app.log_files() if item["path"] == paths["aircraft"])
     detail = screens.LogDetail(entry)
-    assert ("U", "Upload this log") in detail.hints(app)
+    assert ("U", "Upload") in detail.hints(app)
     app.uploader.ledger.record(entry["name"], "wdgwars", uploads.Outcome(uploads.REJECTED, "Refused"),
                                app.uploader.clock())
-    assert ("U", "Retry this log") in detail.hints(app)
+    assert ("U", "Retry") in detail.hints(app)
 
 
 @pytest.mark.parametrize("queued, expected", [(0, "No uploads queued. Check log status."),
