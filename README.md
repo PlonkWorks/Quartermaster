@@ -41,7 +41,7 @@
   <a href="#settings">Settings</a>
 </p>
 
-Plug in your radios and a GPS, press one key, and drive. Quartermaster finds your hardware by itself and scans on every radio at the same time. It counts each device once and writes logs in exactly the format WiGLE expects. When the Cardputer or Pi is back online, the logs go to WiGLE, WDGWars and Wardrift on their own.
+Plug in your radios and a GPS, press one key, and drive. Quartermaster finds your hardware by itself and scans on every radio at the same time. It combines repeated sightings while tracking devices and records geolocated observations in WiGLE format. On long drives, an identity heard again after its live record was retired creates another [recorded visit](docs/guide/files.md#the-quartermaster-folder); the live counter is not an exact lifetime count of distinct identities. When the Cardputer or Pi is back online, the logs go to WiGLE, WDGWars and Wardrift on their own.
 
 ## Which Quartermaster do I need?
 
@@ -288,7 +288,7 @@ Both versions do all of this, except LoRa mesh and a GPS on the Cap LoRa-1262 or
 
 **Logs and uploads**
 
-- **The closest and the furthest sighting.** Each device is logged once at its strongest and once at its weakest sighting, with exact positions. No pile of repeats.
+- **The closest and the furthest sighting.** By default, each log part keeps a device's strongest and weakest eligible sightings with their recorded positions, instead of every repeated observation.
 - **Logs WiGLE accepts.** WigleWifi-1.6 CSV, written only with a fresh GPS fix and a real clock, split into files every upload site takes.
 - **Uploads by themselves.** Wi-Fi and Bluetooth go to WiGLE, WDGWars and Wardrift. Aircraft and mesh nodes go to WDGWars and Wardrift. Every log shows what each site did with it.
 - **Keys from your phone.** Scan a QR code, enter the PIN, paste your keys. Or type them on the keyboard, and test each one from the device.
@@ -1100,14 +1100,14 @@ A theme changes colors only. Every screen keeps its layout and takes the same ti
 
 ## Logs
 
-Everything is kept in the `quartermaster` folder in your home directory. On a DIY Pi made from a ready image, Quartermaster runs as its own user, `_quartermaster`, so the folder is `/var/lib/quartermaster/quartermaster`. Your login reaches it as `~/quartermaster`. A DIY Pi makes no mesh files.
+Everything is kept in the `quartermaster` folder in your home directory. On a DIY Pi made from a ready image, Quartermaster runs as its own user, `_quartermaster`, so the folder is `/var/lib/quartermaster/quartermaster`. Your login reaches it as `~/quartermaster`. Mesh files require a configured supported receiver; see the [DIY files guide](docs/guide/files.md#on-a-diy-raspberry-pi).
 
-On a very long drive, Quartermaster keeps at most 25,000 devices in memory, or 35,000 with **Full track**. Then a device that has not been heard for 2 minutes is let go. It stays in the log and the summary. If it is heard again later, it counts as a new device, so the counters and the summary can list it twice.
+On a long drive, memory pressure is checked against the combined detailed Wi-Fi and Bluetooth working set: 25,000 retained records by default, or 35,000 with **Full track**. With healthy storage, pending observations and summaries are saved before the oldest records retire toward 20,000 or 28,000 respectively, even if recently heard. These are working-set thresholds, not absolute memory ceilings. An identity heard after retirement creates another visit, so the live counters and summary can include it again. If storage cannot safely retire accepted records, recording admissions pause with visible omitted-observation counts while scanning, GPS and alerts continue. The [files guide](docs/guide/files.md#the-quartermaster-folder) explains these limits.
 
 | File | What it is |
 | --- | --- |
 | `logs/quartermaster_<date>-<time>.wigle.csv` | The wardrive in WigleWifi-1.6 format, ready for WiGLE, WDGWars and Wardrift. |
-| `logs/quartermaster_<date>-<time>.summary.csv` | One line per device (see [Logs](#logs) for very long drives): name, security, channel, first and last seen, and the strongest and weakest sighting with position and time. |
+| `logs/quartermaster_<date>-<time>.summary.csv` | One line per recorded visit: name, security, channel, first and last seen, and the strongest and weakest sighting with position and time. An identity can have another visit after its live record is retired. |
 | `logs/quartermaster_<date>-<time>.aircraft.json.gz` | The aircraft of the wardrive, each at its closest position, for WDGWars and Wardrift. |
 | `logs/quartermaster_<date>-<time>.aircraft.csv` | One line per aircraft: callsign, squawk, first and last seen, signal, and the closest and furthest position with height, speed and time. |
 | `logs/quartermaster_<date>-<time>.mesh.json.gz` | The Meshtastic and MeshCore nodes of the wardrive, each with its closest and furthest sighting, for WDGWars and Wardrift. |
