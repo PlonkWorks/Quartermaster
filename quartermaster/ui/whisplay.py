@@ -5,7 +5,13 @@ landscape frame and this module rotates it onto the panel. Touch comes from the 
 capacitive controller as a standard evdev device, mapped back into landscape coordinates.
 """
 
+import mmap
+import os
+import types
+
 from PIL import Image
+
+from quartermaster.ui import display as _fb
 
 # The panel's native framebuffer is portrait; the app renders landscape and rotates to it.
 PANEL_W, PANEL_H = 480, 640       # native framebuffer size (portrait)
@@ -61,3 +67,76 @@ def to_fb_bytes(img, order):
     if order == "BGRX":
         return Image.merge("RGBA", (r, g, b, pad)).tobytes()
     raise ValueError("order must be 'XRGB' or 'BGRX'")
+
+
+def _open(device):
+    """Open a real 32bpp framebuffer and return its geometry + a writable mmap."""
+    fd = os.open(device, os.O_RDWR)
+    try:
+        var = _fb._VAR_INFO.unpack_from(_fb._screen_info(fd, _fb.FBIOGET_VSCREENINFO, _fb._VAR_INFO.size))
+        order = detect_order(var)  # raises OSError unless 32bpp XRGB/BGRX
+        layout = _fb._fixed_layout()
+        fix = layout.unpack_from(_fb._screen_info(fd, _fb.FBIOGET_FSCREENINFO, layout.size))
+        size, stride = fix[2], fix[9]
+        mp = mmap.mmap(fd, size, mmap.MAP_SHARED, mmap.PROT_READ | mmap.PROT_WRITE)
+        return types.SimpleNamespace(w=var[0], h=var[1], bpp=var[6], stride=stride, order=order, buf=mp, fd=fd)
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+class WhisplayDisplay:
+    """Blit a 640x480 landscape PIL frame onto the Whisplay's 480x640 32bpp DSI panel.
+
+    The frame is rotated to the panel's portrait orientation (``rotation`` ``"CW"`` or
+    ``"CCW"`` — confirmed on glass), packed to the framebuffer's byte order, and written
+    row by row honouring the hardware stride.
+    """
+
+    profile = "whisplay"
+
+    def __init__(self, device=None, rotation="CW", _probe=None):
+        if _probe is None:
+            _probe = _open(device or os.environ.get("APPLAUNCH_LINUX_FBDEV_DEVICE", "/dev/fb0"))
+        try:
+            if _probe.bpp != 32:
+                raise OSError("Expected a 32-bit framebuffer, got %d bpp" % _probe.bpp)
+            if len(_probe.buf) < _probe.h * _probe.stride:
+                raise OSError("Framebuffer memory is smaller than its reported geometry")
+            self.panel_w, self.panel_h = _probe.w, _probe.h
+            self.stride, self.order = _probe.stride, _probe.order
+            self._map = _probe.buf
+            self._fd = getattr(_probe, "fd", None)
+            self.width, self.height = LOGICAL_W, LOGICAL_H
+            self.rotation = rotation
+        except BaseException:
+            fd = getattr(_probe, "fd", None)
+            if fd is not None:
+                os.close(fd)
+            raise
+
+    def show(self, img):
+        if self._map is None:
+            raise OSError("Framebuffer is closed")
+        if img.size != (self.width, self.height):
+            img = img.resize((self.width, self.height))
+        data = to_fb_bytes(landscape_to_panel(img, self.rotation), self.order)
+        row = self.panel_w * 4
+        for y in range(self.panel_h):
+            off = y * self.stride
+            self._map[off:off + row] = data[y * row:(y + 1) * row]
+
+    def close(self):
+        mp, fd = self._map, self._fd
+        self._map, self._fd = None, None
+        try:
+            if mp is not None:
+                blank = b"\x00" * (self.panel_w * 4)
+                for y in range(self.panel_h):
+                    off = y * self.stride
+                    mp[off:off + len(blank)] = blank
+                if hasattr(mp, "close"):
+                    mp.close()
+        finally:
+            if fd is not None:
+                os.close(fd)
