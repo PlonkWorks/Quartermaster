@@ -94,7 +94,8 @@ def main(argv=None, *, scout_profile=None):
         return 2
     cap_startup_reason = ''
     if cardputer:
-        # Must run before profile discovery, TopBoard, probes, GPIO power or GPS.
+        # Confirm a new boot's fitted cap before profile discovery, TopBoard,
+        # probes, GPIO power or GPS. This gate never restores automatically.
         from quartermaster.system import cap_startup
         cap_startup_reason = cap_startup.begin(probe=args.probe, cfg=cfg)
     aio = None

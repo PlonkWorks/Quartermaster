@@ -32,7 +32,7 @@ existing connector workflow.
    press **OK: Use this cap**. Read and confirm the app restart.
 3. Quartermaster closes its connections, remembers the choice, activates the supported host route,
    and returns to Switch cap. **Host now** is the verified effective owner;
-   **Startup cap** is the remembered choice.
+   **Remembered cap** is the saved choice.
 4. Check the cap itself: **GPIO link > R: Check GPIO** and Connect C5 for Scout,
    or **Check LoRa cap > R: Check cap** for LoRa. Host readiness alone does not
    identify a fitted cap or confirm radio reception. Check GPS before recording.
@@ -48,7 +48,8 @@ or rewrite saved GPS settings.
 | Status | Meaning |
 | --- | --- |
 | Host now | The effective profile verified against the running host. It is not physical cap identification. |
-| Startup cap | The explicitly selected cap to restore when Quartermaster next starts, including after a normal reboot. Before a cap has been remembered, this shows the existing prepared boot profile. |
+| Remembered cap | The saved choice highlighted for confirmation on the first app launch after a normal reboot. |
+| Next boot | Before a cap has been remembered, this shows the existing prepared boot profile. |
 | Active | The current host ownership is verified for that cap. Check the cap's own connection separately. |
 | Unfinished | An activation was interrupted or its result is uncertain. Use Check and read the reason before retrying. |
 | Not verified / unavailable | The host layout, kernel, ownership or helper cannot be verified. The app does not take the pins. |
@@ -67,9 +68,21 @@ resetting or rebinding the display controller. Initial host setup uses the
 **Use this cap** stores the selected cap separately from the host's startup
 layout. It retains the reviewed Scout reservation as the common baseline, so
 LoRa can be added and removed through its owned SPI child after future boots.
-Quartermaster restores the remembered choice before header GPS, Scout or LoRa
-discovery. The selection does not identify the physical cap: choose the fitted
-cap explicitly after changing hardware.
+On the first app launch after a normal reboot, Quartermaster opens **Switch cap**
+with the remembered choice highlighted. Confirm the cap that is physically fitted
+with **Use this cap**, or select the other cap if hardware changed. Until you
+confirm, header power, header GPS, Scout connection and LoRa detection remain
+paused. Saved Auto start is also deferred so it cannot start a recording over
+this choice. Independent USB radios and USB GPS remain available.
+
+The app then activates the chosen route and reopens without another system
+reboot. Later launches in that same boot keep the verified route and ordinary
+Auto start behavior; they do not ask again. The command-line **--probe** check
+reports the paused header instead of restoring or probing it. Remembering a
+choice does not identify a physical cap, which is why a new boot needs this
+confirmation before any header access.
+
+<img src="../screens/cap-switch-first-boot.png" width="320" alt="First app launch after a reboot highlights the remembered cap and waits for confirmation before using the header">
 
 A missing, interrupted or changed ownership record pauses header use and shows
 the reason on Switch cap. The app does not keep retrying a failed startup or

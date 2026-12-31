@@ -1,15 +1,29 @@
-"""Restore an explicitly remembered cap before any header device is acquired.
+"""Confirm a remembered cap before acquiring header devices in a new boot.
 
 The durable preference is a privileged owner's decision, not hardware detection.
-Only the installed app can hand off to that owner; a failed attempt is shown once
-and leaves header use blocked while the display and independent USB remain usable.
+The first launch shows the remembered choice before any restoration or probe.
+Same-boot verified owners remain usable without repeating confirmation.
 """
 from pathlib import Path
+import re
 
 from quartermaster.system.language import message as ui_message
 
 _startup_failure = ''
 OWNED = ui_message('The selected cap owns the header. Use Switch cap for Scout or LoRa; other header modes need separate setup.')
+CONFIRM_FITTED = ui_message('Confirm the fitted cap with Use this cap. Header use is paused; no system reboot is needed.')
+
+
+def _valid_boot(value):
+    return type(value) is str and re.fullmatch(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', value) is not None
+
+
+def _boot_id():
+    try:
+        value = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+    except OSError:
+        return ''
+    return value if _valid_boot(value) else ''
 
 
 def owns_header():
@@ -35,11 +49,10 @@ def configuration_reason(cfg):
                          ('top_port', 'gps'), ('top_connector_mode', 'auto')):
         if setting_reason(key, cfg.get(key, default)):
             return ui_message('Saved header settings conflict with the remembered cap. Header use is paused; review Switch cap and Top connector.')
-    from quartermaster.nodes import scout_route
-    current = scout_route.boot_id()
+    current = _boot_id()
     for key in ('top_connector_after_boot', 'top_connector_uart_after_boot'):
         value = cfg.get(key, '')
-        if value and (not scout_route.valid_boot(value) or value == current):
+        if value and (not _valid_boot(value) or not _valid_boot(current) or value == current):
             return ui_message('A saved connector change conflicts with the remembered cap. Header use is paused; review its settings.')
     return ''
 
@@ -47,16 +60,24 @@ def configuration_reason(cfg):
 def header_reason(*, root=Path('/'), owner=0):
     """Return a passive startup blocker; never opens devices or runs a helper."""
     from quartermaster.system import cap_preference_state
+    if Path(root) == Path('/') and _startup_failure:
+        return _startup_failure
     value = cap_preference_state.status(root=root, owner=owner)
+    if value is not None and value.get('startup_restore_needed'):
+        return CONFIRM_FITTED
     if value is not None and (value.get('blocked') or value.get('startup_restore_needed') or
                               value.get('preference_pending')):
         return value.get('preference_reason') or ui_message(
             'Remembered cap ownership is not ready. Open Switch cap to check it.')
-    return _startup_failure if Path(root) == Path('/') else ''
+    return ''
 
 
 def begin(*, probe=False, cfg=None):
-    """One pre-device handoff per app launch, including the probe entry point."""
+    """Inspect only; a fresh boot waits for an explicit fitted-cap choice.
+
+    Probe is deliberately passive too. It reports the paused header while
+    continuing independent USB inventory; no helper is launched here.
+    """
     global _startup_failure
     from quartermaster.system import cap_preference_state, cap_profile_client as client
     _startup_failure = configuration_reason(cfg) if cfg is not None else ''
@@ -65,16 +86,12 @@ def begin(*, probe=False, cfg=None):
     value = cap_preference_state.status()
     if value is None:
         return ''
-    # A wrapper result belongs to the immediately preceding attempted operation.
-    # Even an invalid result suppresses retry: a timeout is not proof of failure.
+    # A result belongs to the immediately preceding explicit operation. A
+    # timeout is not proof of failure, even if its owner later finishes.
     previous = client.pending_notice()
-    if value.get('startup_restore_needed') and previous is None:
-        try:
-            client.handoff(action='restore', probe=probe)
-        except OSError:
-            pass
-        _startup_failure = ui_message('Remembered cap could not start. Header use is paused; open Switch cap.')
-    elif previous is not None and (previous.get('blocked') or previous.get('outcome_uncertain')):
+    if previous is not None and (previous.get('blocked') or previous.get('outcome_uncertain')):
         _startup_failure = previous.get('reason') or ui_message(
             'Cap startup was interrupted. Header use is paused; open Switch cap.')
-    return header_reason()
+    elif value.get('startup_restore_needed'):
+        _startup_failure = CONFIRM_FITTED
+    return _startup_failure or header_reason()

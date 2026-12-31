@@ -3,10 +3,10 @@ from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
+import re
 import stat
 import subprocess
 
-from quartermaster.online import update_release as release
 from quartermaster.system import launcher
 
 ROOTS = {'cardputer': Path('/usr/share/APPLaunch/apps/quartermaster'),
@@ -16,6 +16,12 @@ PYTHON = '/usr/bin/python3'
 NOTICE = 'QUARTERMASTER_UPDATE_RESULT'
 TIMEOUT = 480
 UNKNOWN = 'Update outcome is unknown. Check the installed package before trying again.'
+STABLE_VERSION = re.compile(r'(?:0|[1-9][0-9]{0,5})(?:\.(?:0|[1-9][0-9]{0,5})){2}')
+
+
+def version(value):
+    """Validate the fixed helper argument without importing the network layer."""
+    return isinstance(value, str) and len(value) <= 32 and STABLE_VERSION.fullmatch(value) is not None
 
 
 def trusted(path):
@@ -64,17 +70,17 @@ def clean(value):
             or not reason(value.get('reason')).strip()):
         return failure()
     if value['success'] and (value['outcome_uncertain'] or not value['restart_safe']
-                             or not release.version(value.get('version'))):
+                             or not version(value.get('version'))):
         return failure()
     result = dict(schema=1, success=value['success'], outcome_uncertain=value['outcome_uncertain'],
                   restart_safe=value['restart_safe'], reason=reason(value['reason']))
-    if release.version(value.get('version')):
+    if version(value.get('version')):
         result['version'] = value['version']
     return result
 
 
 def invoke(platform, target):
-    if platform != installed_platform() or not release.version(target):
+    if platform != installed_platform() or not version(target):
         return failure('The installed update helper is unavailable.', uncertain=False, restart_safe=True)
     args = ['/usr/bin/sudo', '-n', PYTHON, '-I', '-B', str(HELPER), '--platform', platform, '--version', target]
     try:
@@ -130,7 +136,7 @@ def across_exec():
 
 
 def handoff(platform, target, display, aio=None):
-    if platform != installed_platform() or not release.version(target):
+    if platform != installed_platform() or not version(target):
         return False
     restart_arguments(display, aio, platform=platform)
     args = [PYTHON, '-I', '-B', str(ROOTS[platform] / 'tools/update_client.py'),

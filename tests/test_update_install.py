@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import subprocess
 import tarfile
 from types import SimpleNamespace
 
@@ -356,6 +357,109 @@ def test_command_timeout_kills_group_before_return(tmp_path):
 def test_command_output_is_bounded():
     with pytest.raises(updater.Refused, match='output limit'):
         updater.command([sys.executable, '-c', 'print("x"*100000)'], maximum=1000)
+
+
+@pytest.mark.parametrize('state,threads,running', [
+    ('Z', 1, False), ('X', 1, False), ('x', 1, False), ('Z', 2, True),
+    ('R', 1, True), ('S', 1, True), ('D', 1, True), ('T', 1, True), ('t', 1, True)])
+def test_process_group_distinguishes_exited_tasks_from_live_threads(tmp_path, monkeypatch, state, threads, running):
+    process = tmp_path / '123'
+    process.mkdir()
+    # A command name may contain spaces and parentheses; fields begin after its final ') '.
+    fields = [state, '1', '123', '123'] + ['0'] * 13 + [str(threads)]
+    (process / 'stat').write_text('123 (command ) with spaces) ' + ' '.join(fields) + '\n')
+    monkeypatch.setattr(updater.os, 'killpg', lambda *_: None)
+    assert updater.group_running(123, proc=tmp_path) is running
+
+
+@pytest.mark.parametrize('problem', ['absent-members', 'malformed', 'wrong-session', 'unreadable'])
+def test_unverifiable_process_group_never_counts_as_finished(tmp_path, monkeypatch, problem):
+    monkeypatch.setattr(updater.os, 'killpg', lambda *_: None)
+    if problem != 'absent-members':
+        process = tmp_path / '123'
+        process.mkdir()
+        fields = ['Z', '1', '123', '456' if problem == 'wrong-session' else '123'] + ['0'] * 13 + ['1']
+        path = process / 'stat'
+        path.write_text('broken' if problem == 'malformed' else '123 (fixture) ' + ' '.join(fields))
+        if problem == 'unreadable':
+            original = Path.read_bytes
+            def refused(item):
+                if item == path:
+                    raise PermissionError('Fixture process is unreadable')
+                return original(item)
+            monkeypatch.setattr(Path, 'read_bytes', refused)
+    with pytest.raises(updater.Refused, match='process'):
+        updater.group_running(123, proc=tmp_path)
+
+
+@pytest.mark.parametrize('mode,expected', [('zombie', ''), ('closed-pipe', 'left a child process'),
+                                         ('open-pipe', 'timed out')])
+def test_command_handles_orphan_lifecycle_without_reaping_other_children(tmp_path, mode, expected):
+    # A separate subreaper keeps the orphan observable and reaps only this test's
+    # known PID. It does not change pytest's child handling or depend on PID 1's
+    # reaping schedule (which differs between CI runners and normal hosts).
+    harness = r'''
+import ctypes, importlib.util, json, os, pathlib, signal, sys, time
+module_path, pid_path, mode = sys.argv[1:]
+assert ctypes.CDLL(None, use_errno=True).prctl(36, 1, 0, 0, 0) == 0
+spec = importlib.util.spec_from_file_location('isolated_update_install', module_path)
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+child = r"""
+import os, pathlib, sys, time
+path, mode = pathlib.Path(sys.argv[1]), sys.argv[2]
+pid = os.fork()
+if pid == 0:
+    if mode == 'zombie':
+        os._exit(0)
+    if mode == 'closed-pipe':
+        os.close(1)
+        os.close(2)
+    time.sleep(30)
+    os._exit(0)
+path.write_text(str(pid))
+if mode == 'zombie':
+    deadline = time.monotonic() + 2
+    while pathlib.Path('/proc/%d/stat' % pid).read_bytes().rpartition(b') ')[2].split()[0] != b'Z':
+        if time.monotonic() >= deadline:
+            raise RuntimeError('Fixture did not become a zombie')
+        time.sleep(0.005)
+os._exit(0)
+"""
+error, result = '', None
+try:
+    try:
+        result = module.command([sys.executable, '-c', child, pid_path, mode],
+                                timeout=1 if mode == 'open-pipe' else 3)
+    except module.Refused as exc:
+        error = str(exc)
+    pid = int(pathlib.Path(pid_path).read_text())
+    state = pathlib.Path('/proc/%d/stat' % pid).read_bytes().rpartition(b') ')[2].split()[0].decode()
+    waited, status = os.waitpid(pid, os.WNOHANG)
+    assert waited == pid, 'command returned while its descendant could still run'
+    print(json.dumps(dict(error=error, returncode=None if result is None else result[0],
+                          state=state, reaped=True, killed=os.WIFSIGNALED(status) and
+                          os.WTERMSIG(status) == signal.SIGKILL)))
+finally:
+    if pathlib.Path(pid_path).exists():
+        pid = int(pathlib.Path(pid_path).read_text())
+        try:
+            waited, _ = os.waitpid(pid, os.WNOHANG)
+            if not waited:
+                os.kill(pid, signal.SIGKILL)
+                os.waitpid(pid, 0)
+        except ChildProcessError:
+            pass
+'''
+    run = subprocess.run([sys.executable, '-c', harness, str(Path(updater.__file__).resolve()),
+                          str(tmp_path / 'orphan.pid'), mode], capture_output=True, text=True, timeout=12)
+    assert run.returncode == 0, run.stdout + run.stderr
+    report = json.loads(run.stdout)
+    assert report['reaped'] and report['state'] in ('Z', 'X', 'x')
+    if expected:
+        assert expected in report['error'] and report['killed'] and report['returncode'] is None
+    else:
+        assert report['error'] == '' and report['returncode'] == 0 and not report['killed']
 
 
 def test_root_import_checks_package_initializers_and_cached_bytecode(machine):

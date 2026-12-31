@@ -97,7 +97,7 @@ def status(root=Path('/'), owner=0):
         ready = current is not None and current['runtime_profile'] == value['target_profile']
         result.update(startup_restore_needed=not ready, blocked=not ready, preference_pending=False,
                       preference_reason=('Remembered cap host profile is ready; check the fitted cap separately.' if ready else
-                                         'Restore the remembered cap before using the header.'))
+                                         'Confirm the fitted cap with Use this cap before using the header.'))
         return result
     except (OSError, ValueError, TypeError, KeyError):
         return result

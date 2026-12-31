@@ -9,6 +9,18 @@ import pytest
 from quartermaster.system import update_client as client
 
 
+@pytest.mark.parametrize('value,expected', [
+    ('1.5.17', True), ('0.0.0', True), ('999999.999999.999999', True),
+    ('01.5.17', False), ('1.5', False), ('1.5.17~rc1', False),
+    ('v1.5.17', False), ('1.5.17\n', False), ('1.5.1000000', False),
+    ('1.5.17 --force', False), ('', False), (None, False), (1517, False),
+])
+def test_helper_argument_and_release_metadata_use_same_version_contract(value, expected):
+    from quartermaster.online import update_release
+    assert client.version(value) is expected
+    assert update_release.version(value) is expected
+
+
 def result(success=False, **fields):
     value = dict(schema=1, success=success, outcome_uncertain=False, restart_safe=True,
                  reason='Installed and configured.' if success else 'Update refused before installation.')

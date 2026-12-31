@@ -99,12 +99,13 @@ class CapSwitch(Screen, ListMixin):
         status = self.status(app)
         active = status.get("active_profile")
         prepared = status.get("remembered_profile") if status.get("preference_enabled") else status.get("prepared_profile")
+        selection_label = ui_message("Remembered cap") if status.get("preference_enabled") else ui_message("Next boot")
         for index, (label, profile) in enumerate(((ui_message("Host now"), active),
-                                                (ui_message("Startup cap"), prepared))):
+                                                (selection_label, prepared))):
             y = TOP + index * 15
             c.text((10, y), label, font("ui", 10), MUTED)
-            c.text((95, y), NAMES.get(profile, ui_message("Not verified")), font("bold", 10),
-                   GOLD if index and status.get("pending") else TEXT, width=W - 105)
+            c.text((110, y), NAMES.get(profile, ui_message("Not verified")), font("bold", 10),
+                   GOLD if index and status.get("pending") else TEXT, width=W - 120)
         for index, target in enumerate(self.CHOICES):
             y = TOP + 36 + index * 24
             if self.index == index:
@@ -116,7 +117,9 @@ class CapSwitch(Screen, ListMixin):
                      ui_message("Active") if target == active else "")
             c.text_right(W - 12, y + 4, badge, font("ui", 9), GOLD if status.get("pending") else GREEN)
         reason = self.blocked(app, status)
-        if self.result is not None:
+        if self.result is not None and self.result.get('code') == 'cap_confirmation':
+            detail, color = self.result['reason'], GOLD
+        elif self.result is not None:
             target = self.result.get("requested_profile") or self.result.get("intended_profile") or self.result.get("prepared_profile")
             detail = ui_message("Last %s request: %s") % (NAMES.get(target, ui_message("cap")), self.result.get("reason") or UNAVAILABLE)
             color = AMBER if self.result.get("blocked") or self.result.get("transaction_pending") else GOLD

@@ -193,6 +193,51 @@ def lock(path, *, create=False, flock=False):
         os.close(fd)
 
 
+def group_running(group, *, proc=Path('/proc')):
+    """A reaped leader may leave only zombies awaiting their separate parent.
+
+    killpg(..., 0) reports those exited processes too. Inspect their group and
+    session without adopting or reaping unrelated children. A zombie leader
+    with other threads is still live; uncertain inspection must not claim that
+    package activity has finished.
+    """
+    try:
+        os.killpg(group, 0)
+    except ProcessLookupError:
+        return False
+    seen = False
+    try:
+        for path in proc.iterdir():
+            if not path.name.isdecimal():
+                continue
+            try:
+                data = (path / 'stat').read_bytes()
+            except (FileNotFoundError, ProcessLookupError):
+                continue
+            prefix, separator, tail = data.rpartition(b') ')
+            fields = tail.split()
+            require(separator and prefix.startswith(path.name.encode() + b' (') and len(fields) >= 18,
+                    'A package process could not be inspected; its result needs review.')
+            if int(fields[2]) != group:  # /proc/PID/stat fields 5 (pgrp), 6 (session)
+                continue
+            require(int(fields[3]) == group,
+                    'A package process group changed identity; its result needs review.')
+            threads = int(fields[17])  # field 20 (num_threads)
+            require(threads >= 1, 'A package process could not be inspected; its result needs review.')
+            seen = True
+            if fields[0] not in (b'Z', b'X', b'x') or threads != 1:
+                return True
+    except (OSError, ValueError, IndexError) as exc:
+        raise Refused('A package process could not be inspected; its result needs review.') from exc
+    if seen:
+        return False  # All observed members have exited, with no surviving threads.
+    try:
+        os.killpg(group, 0)
+    except ProcessLookupError:
+        return False  # The group disappeared during inspection.
+    raise Refused('A package process group could not be verified; its result needs review.')
+
+
 def command(args, *, timeout=20, maximum=4 << 20, output=None, frontend_locked=False):
     """Own a bounded process group until its output is closed and leader reaped."""
     process = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
@@ -200,7 +245,7 @@ def command(args, *, timeout=20, maximum=4 << 20, output=None, frontend_locked=F
         close_fds=True, start_new_session=True)
     poller = selectors.DefaultSelector()
     poller.register(process.stdout, selectors.EVENT_READ)
-    deadline, size = time.monotonic() + timeout, 0
+    deadline, size, finished = time.monotonic() + timeout, 0, False
     collected = bytearray()
     try:
         while poller.get_map():
@@ -217,22 +262,27 @@ def command(args, *, timeout=20, maximum=4 << 20, output=None, frontend_locked=F
                 else:
                     output.write(chunk)
         process.wait(timeout=max(0.01, deadline - time.monotonic()))
-        # A maintainer descendant cannot keep installing after the wrapper resumes.
-        try:
-            os.killpg(process.pid, 0)
-        except ProcessLookupError:
-            pass
-        else:
-            raise Refused('A package command left a child process; its result needs review.')
+        # An exited orphan can remain visible until its parent/init reaps it.
+        # Live descendants must still be stopped before the wrapper resumes.
+        require(not group_running(process.pid),
+                'A package command left a child process; its result needs review.')
+        finished = True
         return process.returncode, bytes(collected)
     finally:
         poller.close()
         process.stdout.close()
-        try:
-            os.killpg(process.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
+        if not finished:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
         process.wait(timeout=3)
+        if not finished:
+            cleanup_deadline = time.monotonic() + 3
+            while group_running(process.pid):
+                require(time.monotonic() < cleanup_deadline,
+                        'A package child process did not stop; its result needs review.')
+                time.sleep(0.02)
 
 
 def packages(run=command):

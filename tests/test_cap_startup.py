@@ -1,4 +1,4 @@
-"""Remembered caps restore before header discovery; failed restores do not loop."""
+"""Fresh boots confirm the fitted cap before restoration or header discovery."""
 from copy import deepcopy
 from pathlib import Path
 from types import SimpleNamespace
@@ -17,8 +17,8 @@ def isolated_startup(monkeypatch):
     monkeypatch.setattr(entry.os, 'umask', lambda _: None)
 
 
-def preference(*, ready=False, pending=False):
-    return dict(preference_enabled=True, remembered_profile='lora',
+def preference(*, ready=False, pending=False, target='lora'):
+    return dict(preference_enabled=True, remembered_profile=target,
                 startup_restore_needed=not ready and not pending, preference_pending=pending,
                 blocked=not ready, preference_reason='Saved LoRa selection needs restoration' if not ready else '')
 
@@ -30,12 +30,12 @@ def test_no_preference_never_launches_helper(monkeypatch):
 
 
 @pytest.mark.parametrize('probe', [False, True])
-def test_fresh_boot_hands_off_before_header_discovery(monkeypatch, probe):
-    monkeypatch.setattr(cap_preference_state, 'status', lambda **_: preference())
-    calls = []
-    monkeypatch.setattr(client, 'handoff', lambda **kwargs: calls.append(kwargs))
-    assert cap_startup.begin(probe=probe)
-    assert calls == [dict(action='restore', probe=probe)]
+@pytest.mark.parametrize('target', ['scout', 'lora'])
+def test_fresh_boot_waits_for_fitted_cap_without_helper(monkeypatch, probe, target):
+    monkeypatch.setattr(cap_preference_state, 'status', lambda **_: preference(target=target))
+    monkeypatch.setattr(client, 'handoff', lambda **_: pytest.fail('Startup must not change header ownership'))
+    assert cap_startup.begin(probe=probe) == cap_startup.CONFIRM_FITTED
+    assert cap_startup.header_reason() == cap_startup.CONFIRM_FITTED
 
 
 def test_verified_current_boot_is_not_restored_again(monkeypatch):
@@ -68,12 +68,85 @@ def test_success_notice_cannot_override_unrestored_durable_choice(monkeypatch):
     assert cap_startup.begin() and cap_startup.header_reason()
 
 
-def test_missing_handoff_blocks_header_without_changing_settings(monkeypatch):
+def test_fresh_boot_does_not_need_a_handoff_to_present_the_choice(monkeypatch):
     monkeypatch.setattr(cap_preference_state, 'status', lambda **_: preference())
     def unavailable(**_):
         raise OSError('private command error')
     monkeypatch.setattr(client, 'handoff', unavailable)
-    assert 'private' not in cap_startup.begin()
+    assert cap_startup.begin() == cap_startup.CONFIRM_FITTED
+
+
+@pytest.mark.parametrize('target,index,chosen', [('scout', 0, 'scout'), ('lora', 1, 'lora'),
+                                                ('scout', 0, 'lora'), ('lora', 1, 'scout')])
+def test_new_boot_highlights_remembered_choice_and_defers_auto_start(tmp_path, monkeypatch, drawn,
+                                                                  target, index, chosen):
+    from tests.test_ui import make_app, screen_text, press
+    from quartermaster.ui.cap_switch import CapSwitch
+    from quartermaster.ui.screens.dialogs import Confirm
+    monkeypatch.setattr(cap_preference_state, 'status', lambda **_: preference(target=target))
+    monkeypatch.setattr(client, 'handoff', lambda **_: pytest.fail('No automatic header action'))
+    assert cap_startup.begin() == cap_startup.CONFIRM_FITTED
+    app = make_app(tmp_path, auto_start=True, deep_scan=True, gps_source='/dev/ttyUSB0')
+    before = deepcopy(app.cfg)
+    requests = []
+    app.start_wardrive = lambda **_: pytest.fail('Auto start must wait for cap confirmation')
+    app.cap_profile_request = requests.append
+    app.cap_profile_status = lambda **_: dict(runtime_supported=True, can_remember=True,
+        blocked=False, active_profile='scout', prepared_profile='scout', remembered_profile=target,
+        preference_enabled=True, startup_restore_needed=True, runtime_pending=False, preference_pending=False)
+    assert isinstance(app.screen, CapSwitch) and app.screen.index == index
+    app.booted()
+    assert app.companion_top_reserved and not app.gps.allow_uart
+    text = ' '.join(screen_text(app, drawn).split())
+    assert 'Confirm the fitted cap' in text and 'Last ' not in text
+    if target == chosen == 'lora':
+        app.compose().save(tmp_path / 'cap-switch-first-boot.png')
+    press(app, 'R')
+    assert requests == []
+    if chosen != target:
+        press(app, 'DOWN' if chosen == 'lora' else 'UP')
+    press(app, 'ENTER')
+    assert isinstance(app.screen, Confirm) and requests == []
+    press(app, 'Y')
+    assert requests == [chosen] and app.cfg == before and app.cfg['auto_start']
+    app.shutdown()
+
+
+def test_same_boot_verified_owner_keeps_auto_start_behavior(tmp_path, monkeypatch):
+    from tests.test_ui import make_app
+    from quartermaster.system import cap_runtime_state
+    monkeypatch.setattr(cap_preference_state, 'status', lambda **_: preference(ready=True))
+    monkeypatch.setattr(cap_runtime_state, 'status', lambda **_: dict(
+        runtime_profile='lora', runtime_pending=False, blocked=False))
+    assert cap_startup.begin() == ''
+    app = make_app(tmp_path, auto_start=True)
+    calls = []
+    app.start_wardrive = lambda **kwargs: calls.append(kwargs)
+    app.booted()
+    assert calls == [dict(ask=False)] and app.cfg['auto_start']
+    app.shutdown()
+
+
+def test_confirmation_screen_app_run_cannot_probe_header_or_connect_scout(tmp_path, monkeypatch):
+    from tests.test_ui import make_app
+    from quartermaster.nodes import scout_companion
+    monkeypatch.setattr(cap_preference_state, 'status', lambda **_: preference())
+    assert cap_startup.begin() == cap_startup.CONFIRM_FITTED
+    app = make_app(tmp_path, auto_start=True, lora=True, scout_companion_enabled=True)
+    cap = app.cap.cap
+    assert cap.reserved and not app.gps.allow_uart and app._scout_profile is None
+    cap.radio_class = lambda *a, **k: pytest.fail('Header radio must not be opened')
+    app.top_usb.switch = lambda *_: pytest.fail('Header mux must not change')
+    monkeypatch.setattr(scout_companion, 'CompanionConnector', lambda *a, **k:
+                        pytest.fail('Scout handshake must not start'))
+    monkeypatch.setattr(app.hw, 'start', lambda: None)
+    monkeypatch.setattr(app.nodes, 'start', lambda: None)
+    monkeypatch.setattr(app.wifi_names, 'start', lambda: None)
+    monkeypatch.setattr(app, 'finish_last', lambda: None)
+    app.running = False
+    app.run()
+    assert cap._thread is None and app._scout_auto_worker is None
+    assert app.cfg['auto_start'] and app.cfg['lora'] and app.cfg['scout_companion_enabled']
 
 
 def test_probe_excludes_header_and_reports_blocker_but_keeps_usb_gps(monkeypatch, capsys):
@@ -161,7 +234,7 @@ def test_blocked_normal_startup_owns_only_independent_resources(tmp_path, monkey
     assert settings == before
 
 
-def test_verified_automatic_restore_returns_to_home(tmp_path, monkeypatch):
+def test_verified_explicit_restore_result_returns_to_home(tmp_path, monkeypatch):
     import json
     from quartermaster.ui.cap_switch import CapSwitch
     from tests.test_ui import make_app
@@ -251,3 +324,18 @@ def test_scout_ui_cannot_ignore_its_startup_blocker(monkeypatch, field):
     monkeypatch.setattr(cap_startup, 'header_reason', lambda **_: '')
     app = SimpleNamespace(cardputer=True, _top_connector_effective='auto', **{field: True})
     assert not scout_route.gpio_allowed(app)
+
+
+@pytest.mark.parametrize('current,pending,blocked', [
+    ('11111111-1111-1111-1111-111111111111', '11111111-1111-1111-1111-111111111111', True),
+    ('11111111-1111-1111-1111-111111111111', '22222222-2222-2222-2222-222222222222', False),
+    ('', '22222222-2222-2222-2222-222222222222', True),
+    ('11111111-1111-1111-1111-111111111111', 'invalid', True),
+])
+def test_connector_boot_marker_check_is_passive_and_fail_closed(monkeypatch, current, pending, blocked):
+    monkeypatch.setattr(cap_preference_state, 'status', lambda **_: preference(ready=True))
+    monkeypatch.setattr(cap_startup, '_boot_id', lambda: current)
+    cfg = {'top_connector_after_boot': pending, 'deep_scan': True}
+    before = deepcopy(cfg)
+    assert bool(cap_startup.configuration_reason(cfg)) is blocked
+    assert cfg == before

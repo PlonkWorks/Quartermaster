@@ -50,8 +50,10 @@ set of band or Bluetooth preferences. **Troubleshooting** provides connection gu
 
 For a change between Scout and the LoRa cap, use **GPIO link > S: Switch cap**.
 The shared [Switch cap screen](guide/switch-cap.md) shows the running host profile
-separately from the remembered startup cap. **Use this cap** closes the app cleanly,
+separately from the remembered cap. **Use this cap** closes the app cleanly,
 activates and remembers the fitted cap, and reopens without an extra system reboot.
+After a normal reboot, confirm the physically fitted cap on this screen before
+header GPS, Scout or LoRa starts. Later app launches in that boot keep the verified choice.
 A removed Scout
 does not by itself release the running Scout profile's pins. USB-board activation
 remains under Top connector; it is not a Scout setting.

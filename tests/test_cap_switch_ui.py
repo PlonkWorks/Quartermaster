@@ -33,7 +33,7 @@ def test_check_has_no_mutation_or_connection_action(tmp_path, drawn):
     before, fix = deepcopy(app.cfg), app.gps.snapshot()
     app.toast_until = 0
     text = screen_text(app, drawn)
-    assert "Host now" in text and "Startup cap" in text
+    assert "Host now" in text and "Next boot" in text
     assert "Scout Cap" in text and "LoRa Cap" in text
     press(app, "R")
     assert True in reads and not requests
@@ -89,7 +89,7 @@ def test_helper_refusal_after_confirmation_does_not_close_app(tmp_path):
 def test_prepared_boot_profile_does_not_substitute_for_runtime_activation(tmp_path, drawn):
     app, page, state, reads, requests = setup(tmp_path, prepared="lora")
     text = ' '.join(screen_text(app, drawn).split())
-    assert "Host now Scout Cap" in text and "Startup cap LoRa Cap" in text
+    assert "Host now Scout Cap" in text and "Next boot LoRa Cap" in text
     press(app, "ENTER")
     assert isinstance(app.screen, Confirm) and requests == []
     press(app, "Y")
@@ -170,7 +170,7 @@ def test_profile_screen_keeps_explanation_and_actions_visible(tmp_path, drawn, s
     text = screen_text(app, drawn)
     assert "Esc" in text
     if state != "confirm":
-        assert "Host now" in text and "Startup cap" in text and "Use this cap" in text
+        assert "Host now" in text and "Next boot" in text and "Use this cap" in text
     else:
         assert "no system reboot" in ' '.join(text.split()) and "Power off before" in ' '.join(text.split())
     app.toast_until = 0
@@ -222,7 +222,7 @@ def test_successful_return_selects_lora_and_does_not_repeat_activation(tmp_path,
     page = app.screen
     assert isinstance(page, cap_switch.CapSwitch) and page.index == 1
     text = ' '.join(screen_text(app, drawn).split())
-    assert 'Host now LoRa Cap' in text and 'Startup cap LoRa Cap' in text
+    assert 'Host now LoRa Cap' in text and 'Remembered cap LoRa Cap' in text
     assert 'Check the fitted cap separately' in text
     press(app, 'ENTER')
     assert not requests and 'active and remembered' in app.toast_text
@@ -234,7 +234,7 @@ def test_interrupted_intent_is_distinct_from_unchanged_boot_profile(tmp_path, dr
     status.update(runtime_pending=True, runtime_profile='scout', intended_profile='lora', ready=False,
                   runtime_reason='Activation was interrupted. Check the host status before retrying.')
     text = ' '.join(screen_text(app, drawn).split())
-    assert 'Startup cap Scout Cap' in text
+    assert 'Next boot Scout Cap' in text
     assert 'Scout Cap Active' in text and 'LoRa Cap Unfinished' in text
     assert 'Prepared for next boot' not in text
     press(app, 'ENTER', 'Y')

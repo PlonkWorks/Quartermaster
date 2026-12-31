@@ -13,6 +13,13 @@ from quartermaster.system import rtl_tools
 RUNNER_FIND = runner.find
 
 
+@pytest.fixture(autouse=True)
+def clean_loader_environment(monkeypatch):
+    """Matched-runtime cases use a clean loader; override cases opt in explicitly."""
+    for name in rtl_tools.LOADER_OVERRIDES:
+        monkeypatch.delenv(name, raising=False)
+
+
 def runtime(tmp_path):
     prefix = tmp_path / "matched-runtime"
     (prefix / "bin").mkdir(parents=True)

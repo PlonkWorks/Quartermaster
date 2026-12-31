@@ -523,9 +523,15 @@ class App:
             result = cap_profile_client.notice()
             if result is not None and result.get('requested_action') == 'restore' and result.get('ready') \
                     and not result.get('blocked') and not self._cap_startup_reason:
-                result = None  # Automatic startup restores return to the normal home screen.
+                result = None  # A verified restore has no pending fitted-cap choice.
             if result is None and self._cap_startup_reason:
                 result = cap_profile_client.failure(self._cap_startup_reason, 'startup_blocked')
+                from quartermaster.system import cap_preference_state
+                preference = cap_preference_state.status()
+                if preference is not None and preference.get('remembered_profile') in cap_profile_client.TARGETS:
+                    result['intended_profile'] = preference['remembered_profile']
+                    if self._cap_startup_reason == cap_startup.CONFIRM_FITTED:
+                        result['code'] = 'cap_confirmation'
             if result is not None:
                 from quartermaster.ui.cap_switch import CapSwitch
                 self._cap_profile_watch = cap_profile_client.Watch()
@@ -2488,6 +2494,8 @@ class App:
                    CLOSING_SECONDS)
 
     def booted(self):
+        if self._cap_startup_reason:
+            return  # Keep the fitted-cap choice visible; preserve saved Auto start.
         if self.cfg.get("auto_start"):
             self.start_wardrive(ask=False)
         elif not accounts.ready(self.accounts()):
