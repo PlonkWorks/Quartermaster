@@ -67,7 +67,7 @@ def test_pi_authorization_accepts_only_reviewed_bytes_and_permissions(change):
     if change == 'other-command':
         data += b'_quartermaster ALL=(root) NOPASSWD: ALL\n'
     if change == 'other-user':
-        data = data.replace(b'_quartermaster ALL', b'ALL ALL')
+        data = data.replace(b'_quartermaster, %quartermaster-radio ALL', b'ALL ALL')
     members += [(updater.AUTHORIZATION.lstrip('/'), {'data': data, 'mode': 0o644 if change == 'mode' else 0o440})]
     if change == 'none':
         assert updater.archive_members(tar(members), 'pi')[updater.AUTHORIZATION.lstrip('/')] == data
@@ -261,7 +261,8 @@ def test_failed_install_is_uncertain_never_retried_and_does_not_restart(machine)
     assert json.loads((machine.root / updater.STATE.lstrip('/') / 'journal.json').read_bytes())['phase'] == 'installing'
     assert len(list((machine.root / updater.CACHE.lstrip('/')).glob('*/*.deb'))) == 1
     first = len(machine.calls)
-    assert not install(machine).outcome()['success']
+    again = install(machine).outcome()
+    assert not again['success'] and again['restart_safe'] and 'AppStore' in again['reason']
     assert not any('--force-confold' in args for args in machine.calls[first:])
 
 
@@ -291,11 +292,11 @@ def test_pending_cap_owner_blocks_install(machine):
     assert not value['success'] and not any('--force-confold' in args for args in machine.calls)
 
 
-def test_previous_uncertain_install_never_claims_safe_restart_even_if_package_configured(machine):
+def test_unrecognized_earlier_record_blocks_install_and_reopens_the_unchanged_app(machine):
     path = machine.put(updater.STATE + '/journal.json', b'{"schema":1,"phase":"installing"}', 0o600)
     path.parent.chmod(0o700)
     value = install(machine).outcome()
-    assert not value['success'] and value['outcome_uncertain'] and not value['restart_safe']
+    assert not value['success'] and value['outcome_uncertain'] and value['restart_safe']
     assert not any('--force-confold' in args for args in machine.calls)
 
 
@@ -719,3 +720,96 @@ def test_real_dpkg_uses_existing_frontend_lock_without_touching_system_database(
             '--force-not-root', '--install', str(archive)], frontend_locked=True)
     assert code == 0, output.decode()
     assert 'Status: install ok installed' in (db / 'status').read_text()
+
+
+def test_update_is_possible_again_after_the_package_manager_repairs_an_interrupted_one(machine):
+    machine.fail_install = True
+    assert not install(machine).outcome()['success']
+    machine.fail_install, machine.state = False, 'install ok installed'
+    value = install(machine).outcome()
+    assert value['success'], value['reason']
+
+
+@pytest.fixture
+def interrupted(machine, monkeypatch):
+    """A DIY Pi whose power failed while dpkg was installing the verified package."""
+    machine.platform = 'pi'
+    for name in ('quartermaster/__init__.py', 'quartermaster/__main__.py', 'quartermaster/online/update_release.py'):
+        machine.put(updater.ROOTS['pi'] + '/' + name)
+    machine.put('/etc/quartermaster/display', b'st7789-240\n')
+    monkeypatch.setattr(updater, 'contents', lambda *args: {'etc/quartermaster/display': b'st7789-240\n'})
+    offer = machine.release.fetch
+    machine.release.fetch = lambda *args: dict(offer(*args), sha256=hashlib.sha256(b'fixture').hexdigest())
+    machine.fail_install = True
+    assert not install(machine).outcome()['success']
+    next((machine.root / updater.CACHE.lstrip('/')).glob('*/*.deb')).chmod(0o600)  # As the real download worker creates it.
+    machine.fail_install = False
+    machine.calls.clear()
+    machine.marker = machine.root / updater.STATE.lstrip('/') / 'resume'
+    machine.journal = machine.marker.with_name('journal.json')
+    assert machine.marker.exists()
+    return machine
+
+
+def installs(machine):
+    return sum('--force-confold' in args for args in machine.calls)
+
+
+def test_next_start_finishes_only_the_retained_verified_package(interrupted):
+    run = interrupted.run
+    def repaired(args, **kwargs):
+        result = run(args, **kwargs)
+        if '--force-confold' in args:
+            interrupted.state = 'install ok installed'
+        return result
+    before = updater.protected(interrupted.root)
+    # dpkg's backup link on a half-replaced helper must not prevent the repair.
+    os.link(interrupted.root / updater.HELPER.lstrip('/'), interrupted.root / (updater.HELPER.lstrip('/') + '.dpkg-tmp'))
+    assert '1.1.0 is complete' in updater.resume(interrupted.root, repaired)
+    assert installs(interrupted) == 1 and updater.protected(interrupted.root) == before
+    assert json.loads(interrupted.journal.read_bytes())['phase'] == 'completed' and not interrupted.marker.exists()
+    assert not list((interrupted.root / updater.CACHE.lstrip('/')).iterdir())
+
+
+def test_resume_only_records_a_package_that_already_finished(interrupted):
+    interrupted.version, interrupted.state = '1.1.0', 'install ok installed'
+    updater.resume(interrupted.root, interrupted.run)
+    assert installs(interrupted) == 0 and not interrupted.marker.exists()
+
+
+def test_resume_refuses_changed_bytes_and_a_running_app(interrupted):
+    archive = next((interrupted.root / updater.CACHE.lstrip('/')).glob('*/*.deb'))
+    archive.write_bytes(b'altered')
+    with pytest.raises(updater.Refused, match='changed'):
+        updater.resume(interrupted.root, interrupted.run)
+    interrupted.put('/proc/421/cmdline', b'python3\0-m\0quartermaster\0')
+    with pytest.raises(updater.Refused, match='still active'):
+        updater.resume(interrupted.root, interrupted.run)
+    assert installs(interrupted) == 0
+
+
+def test_resume_gives_up_after_three_failed_starts(interrupted):
+    interrupted.fail_install = True
+    for _ in range(3):
+        with pytest.raises(updater.Refused):
+            updater.resume(interrupted.root, interrupted.run)
+    assert installs(interrupted) == 3
+    with pytest.raises(updater.Refused, match='by hand'):
+        updater.resume(interrupted.root, interrupted.run)
+    assert installs(interrupted) == 3 and not interrupted.marker.exists()
+
+
+def test_slow_installation_is_not_failed_by_the_preparation_budget(machine, monkeypatch):
+    clock = [1000.0]
+    monkeypatch.setattr(updater.time, 'monotonic', lambda: clock[0])
+    run = machine.run
+    def slow(args, **kwargs):
+        if '--force-confold' in args:
+            assert kwargs['timeout'] == updater.INSTALL_SECONDS
+            clock[0] += 350
+        return run(args, **kwargs)
+    machine.run = slow
+    runner = install(machine)
+    clock[0] += 280
+    value = runner.outcome()
+    assert value['success'], value['reason']

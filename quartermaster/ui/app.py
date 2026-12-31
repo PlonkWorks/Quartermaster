@@ -1655,7 +1655,8 @@ class App:
         if offer is None:
             return False
         self.confirm('Install %s?' % offer['version'],
-            'The app closes to update. Settings and logs stay. Keep power connected.',
+            ('The screen can stay dark for a few minutes. ' if self.square else 'This can take a few minutes. ') +
+            'Keep power connected. The app reopens by itself. Settings and logs stay.',
             'Install', lambda: self.update_request(offer))
         return True
 
@@ -1681,6 +1682,17 @@ class App:
         self._update_target = (platform, offer['version'])
         self.running = False
         return True
+
+    def update_handoff_frame(self, version):
+        """What a display that stays on shows while the closed app updates."""
+        if self.square:
+            return self.square.notice('Updating to %s. Keep power connected.' % version)
+        c = Canvas()
+        c.text_center(W // 2, 30, 'APP UPDATE', font("bold", 12), GOLD)
+        c.text_center(W // 2, 62, 'Updating to %s' % version, font("bold", 14), TEXT)
+        c.text_center(W // 2, 94, ui_message("Please wait for Quartermaster to reopen."), font("ui", 10), MUTED)
+        c.text_center(W // 2, 113, 'Keep power connected.', font("ui", 10), MUTED)
+        return c.image
 
     def update_state(self):
         """(state, words) of the last check. One with no answer after UPDATE_SECONDS counts as offline, because the

@@ -18,7 +18,7 @@ hat='' deb='' base='' out=$here/build/images grow_mb=1536
 service_id=59999
 service_user=_quartermaster
 groups_wanted=(input dialout gpio spi bluetooth netdev plugdev audio quartermaster-radio)
-units=(quartermaster-radio.socket quartermaster-boot-config.service "quartermaster@$service_user.service"
+units=(quartermaster-radio.socket quartermaster-update-resume.service quartermaster-boot-config.service "quartermaster@$service_user.service"
        quartermaster-first-login.service quartermaster-ssh-keys.service quartermaster-logs.path)
 login_user=pi login_password=pi login_id=1000 host_name=quartermaster
 login_groups=(adm dialout cdrom audio users sudo video games plugdev input gpio spi i2c netdev render

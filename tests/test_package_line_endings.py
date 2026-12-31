@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BINARY = b"\x00firmware\r\n\xff\x00\r\n"
 SUPPORT = ("postinst", "prerm", "quartermaster-radio.service", "quartermaster-radio.socket",
            "quartermaster@.service", "quartermaster.tmpfiles", "70-quartermaster.rules",
-           "quartermaster-updates.sudoers", "update_install.py")
+           "quartermaster-updates.sudoers", "quartermaster-update-resume.service", "update_install.py")
 
 
 @pytest.fixture
@@ -76,6 +76,7 @@ def check_stage(stage, target, source):
     if pi:
         text_files += ["usr/bin/quartermaster", "etc/quartermaster/display", "DEBIAN/conffiles",
                        "etc/sudoers.d/quartermaster-updates",
+                       "usr/lib/systemd/system/quartermaster-update-resume.service",
                        "usr/lib/systemd/system/quartermaster@.service", "usr/share/doc/quartermaster-pi/diy.md",
                        "usr/share/doc/quartermaster-pi/pi5-aio-hat.md",
                        "usr/lib/quartermaster/app/tools/pi_aio_setup.py"]

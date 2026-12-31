@@ -149,7 +149,7 @@ def test_the_image_script_is_strict_cleans_up_and_keeps_imager_customisation_wor
     assert "dtparam=spi=on" in script and "--no-install-recommends install /tmp/quartermaster-pi.deb" in script
     assert "useradd --system" not in script and "--shell /usr/sbin/nologin" in script
     assert 'useradd --uid "$service_id"' in script and "radiod.peer_allowed" in script
-    for unit in ("quartermaster-radio.socket", "quartermaster-boot-config.service",
+    for unit in ("quartermaster-radio.socket", "quartermaster-update-resume.service", "quartermaster-boot-config.service",
                  '"quartermaster@$service_user.service"'):
         assert unit in re.search(r"^units=\(([^)]*)\)", script, re.M).group(1)
     groups = re.search(r"^groups_wanted=\(([^)]*)\)", script, re.M).group(1).split()
@@ -522,7 +522,7 @@ def test_the_image_check_finds_every_program_the_units_start():
     pattern = re.search(r"done < <\(sed -n '([^']+)' ", script).group(1)
     assert 'in_chroot test -x "$program" < /dev/null || missing+=" $program"' in script
     units = sorted(IMAGE.glob("quartermaster*.service")) + sorted((ROOT / "packaging").glob("quartermaster*.service"))
-    assert len(units) == 7
+    assert len(units) == 8
     found = subprocess.run(["sed", "-n", pattern, *map(str, units)], capture_output=True, text=True, check=True)
     assert set(found.stdout.split()) == {"/usr/bin/python3", "/usr/bin/quartermaster", "/usr/bin/find",
                                          "/usr/bin/sleep", "/usr/bin/ssh-keygen", "/usr/bin/systemctl"}

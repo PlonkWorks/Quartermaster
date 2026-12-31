@@ -1,7 +1,8 @@
 """Fixed installed-package updater; invoked only after the app has closed.
 
 No arbitrary URL, package path, command, boot setting or route is accepted.
-Uncertain installation remains journaled and cannot be retried automatically.
+An interrupted installation stays journaled. The next system start may finish only
+that same verified package, a few times at most, before the app opens.
 """
 from contextlib import contextmanager, ExitStack
 import argparse
@@ -28,6 +29,11 @@ HELPER = '/usr/lib/quartermaster/update_install.py'
 STATE = '/var/lib/quartermaster-app-update'
 CACHE = '/var/cache/quartermaster-update'
 AUTHORIZATION = '/etc/sudoers.d/quartermaster-updates'
+PACKAGES = {'cardputer': 'quartermaster', 'pi': 'quartermaster-pi'}
+RESUME_UNIT = 'quartermaster-update-resume.service'
+RESUME_ATTEMPTS = 3
+# Stopping dpkg part way does more harm than waiting for a slow card or CPU.
+INSTALL_SECONDS = 360
 CAP_PREFERENCE = '/var/lib/quartermaster/cap-preference'
 PREFERENCE_TOOL = 'quartermaster-cap-preference-v1'
 PREFERENCE_ARTIFACTS = ('/quartermaster/system/cap_preference_state.py', '/tools/cap_preference.py',
@@ -36,9 +42,9 @@ PREFERENCE_ARTIFACTS = ('/quartermaster/system/cap_preference_state.py', '/tools
     '/tools/cap_profile_plan.py', '/tools/scout_gpio_setup.py', '/tools/scout_companion_migrate.py',
     '/tools/scout_gpio_trial.py', '/tools/scout_gpio_trial/manifest.json',
     '/tools/scout_gpio_trial/scout-header-reserve.dtbo', '/quartermaster/nodes/scout_companion_profile.py')
-PI_AUTHORIZATION = (b'# The dedicated DIY image account may install only a verified stable Pi app update.\n'
+PI_AUTHORIZATION = (b'# The accounts that run the DIY app may install only a verified stable Pi app update.\n'
     b'# The fixed helper independently validates the version, release, package and host state.\n'
-    b'_quartermaster ALL=(root) NOPASSWD: /usr/bin/python3 ^-I -B /usr/lib/quartermaster/update_install[.]py '
+    b'_quartermaster, %quartermaster-radio ALL=(root) NOPASSWD: /usr/bin/python3 ^-I -B /usr/lib/quartermaster/update_install[.]py '
     b'--platform pi --version [0-9]+[.][0-9]+[.][0-9]+$\n')
 ENV = {'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'LANG': 'C.UTF-8', 'LC_ALL': 'C.UTF-8',
        'DEBIAN_FRONTEND': 'noninteractive'}
@@ -410,7 +416,7 @@ def payload_allowed(name, platform):
                   'usr/share/APPLaunch/applications/quartermaster.desktop', 'usr/lib/tmpfiles.d/quartermaster.conf'}
     else:
         files |= {'usr/bin/quartermaster', 'etc/quartermaster/display', 'usr/lib/systemd/system/quartermaster@.service',
-                  AUTHORIZATION.lstrip('/')}
+                  'usr/lib/systemd/system/' + RESUME_UNIT, AUTHORIZATION.lstrip('/')}
     return name in files or any(name.startswith(prefix) for prefix in prefixes), files, prefixes
 
 
@@ -684,6 +690,94 @@ def protected(root=Path('/')):
     return value
 
 
+def journal(path):
+    """The one durable record of an installation, finished or not."""
+    value = json.loads(read(path), object_pairs_hook=unique)
+    require(type(value) is dict and set(value) == {'schema', 'transaction', 'platform', 'package',
+            'previous_version', 'version', 'sha256', 'phase'} and all(type(value[key]) is str for key in value if key != 'schema')
+            and type(value['schema']) is int and value['schema'] == 1 and value['phase'] in ('installing', 'completed')
+            and value['platform'] in ROOTS and value['package'] == PACKAGES[value['platform']]
+            and re.fullmatch('[0-9a-f]{32}', value['transaction'])
+            and re.fullmatch('[0-9a-f]{64}', value['sha256'])
+            and re.fullmatch(r'[0-9]{1,6}(?:[.][0-9]{1,6}){2}', value['version'])
+            and 0 < len(value['previous_version']) <= 80, 'The earlier update record is not recognized.')
+    return value
+
+
+def owner_locks(root, locks):
+    for name in ('/var/lib/quartermaster/scout-gpio-setup/lock',
+                 '/var/lib/quartermaster/cap-profile-switch/lock', '/run/quartermaster/cap-runtime/lock',
+                 CAP_PREFERENCE + '/lock'):
+        owned = root / name.lstrip('/')
+        record_name = 'preference.json' if name.startswith(CAP_PREFERENCE + '/') else 'receipt.json'
+        require(not os.path.lexists(owned.parent / record_name) or os.path.lexists(owned),
+                'An existing cap operation is missing its owner lock; review it before updating.')
+        if os.path.lexists(owned):
+            expected = PREFERENCE_TOOL if name.startswith(CAP_PREFERENCE + '/') else (
+                'quartermaster-cap-runtime-v1' if name.startswith('/run/') else 'quartermaster-scout-gpio-setup-v1')
+            require(read(owned, maximum=128) == (expected + '\n').encode(),
+                    'An existing cap owner lock has changed; review it before updating.')
+            locks.enter_context(lock(owned, flock=True))
+
+
+def expected_protection(root, platform, saved):
+    """Only the package's own fixed permission may appear during installation."""
+    expected, policy = dict(saved), str(root / AUTHORIZATION.lstrip('/'))
+    if platform == 'pi' and saved.get(policy) is None:
+        expected[policy] = (0, 0, 0o440, hashlib.sha256(PI_AUTHORIZATION).hexdigest())
+    return expected
+
+
+def resume(root=Path('/'), run=command):
+    """Finish an interrupted installation at system start, before the app opens.
+
+    The user confirmed this version and its archive passed every check before
+    dpkg first started. Nothing is downloaded or chosen here: only the retained
+    archive with the journaled digest is accepted. The cap owner artifacts were
+    required to be identical in both versions, so a half-replaced tree cannot
+    change that earlier result. A packaged file may still have dpkg's backup
+    link, so installed files are deliberately not inspected.
+    """
+    state, cache = root / STATE.lstrip('/'), root / CACHE.lstrip('/')
+    marker = state / 'resume'
+    with ExitStack() as locks:
+        locks.enter_context(lock(state / 'lock', create=True))
+        locks.enter_context(lock(root / 'var/lib/dpkg/lock-frontend'))
+        tried = json.loads(read(marker), object_pairs_hook=unique).get('attempts')
+        require(type(tried) is int and tried >= 0, 'The earlier update record is not recognized.')
+        if not os.path.lexists(state / 'journal.json') or (record := journal(state / 'journal.json'))['phase'] == 'completed':
+            marker.unlink()  # Power failed before the installation began or after it was recorded.
+            return 'No unfinished update remains.'
+        if tried >= RESUME_ATTEMPTS:
+            marker.unlink()
+            raise Refused('The interrupted update could not be finished. Install the package by hand.')
+        owner_locks(root, locks)
+        active_users(root)
+        publish(marker, {'attempts': tried + 1})
+        package, target = record['package'], record['version']
+        stage = cache / record['transaction']
+        archive = stage / (package + '_' + target + '_all.deb')
+        def finished():
+            rows = installed(packages(run), package)
+            return len(rows) == 1 and rows[0][:3] == (target, 'all', 'install ok installed')
+        if not finished():
+            require(hashlib.sha256(read(archive, maximum=256 << 20)).hexdigest() == record['sha256'],
+                    'The retained update package has changed. Install the package by hand.')
+            saved = protected(root)
+            code, _ = run(['/usr/bin/dpkg', '--force-confold', '--install', str(archive)],
+                          timeout=INSTALL_SECONDS, frontend_locked=True)
+            require(code == 0 and finished(), 'The interrupted update did not complete.')
+            # dpkg also respects an administrator who removed the package's permission file.
+            require(protected(root) in (saved, expected_protection(root, record['platform'], saved)),
+                    'A protected file changed during installation; review it before restarting.')
+        publish(state / 'journal.json', dict(record, phase='completed'))
+        marker.unlink()
+        archive.unlink(missing_ok=True)
+        if stage.is_dir():
+            stage.rmdir()
+    return 'The interrupted update to %s is complete.' % target
+
+
 class Installer:
     def __init__(self, platform, target, release, *, root=Path('/'), run=command, network=download_offer):
         self.platform, self.target, self.release, self.root, self.run = platform, target, release, root, run
@@ -693,7 +787,7 @@ class Installer:
         self.previous_uncertain = False
         self.network = network
         self.deadline = time.monotonic() + 420
-        original_run = self.run
+        original_run = self.install = self.run  # Installation has its own limit, not the preparation budget.
         def bounded(args, **kwargs):
             remaining = self.deadline - time.monotonic()
             require(remaining > 1, 'The update exceeded its time budget; check its retained result.')
@@ -725,30 +819,15 @@ class Installer:
         with ExitStack() as locks:
             locks.enter_context(lock(state / 'lock', create=True))
             locks.enter_context(lock(self.root / 'var/lib/dpkg/lock-frontend'))
-            for name in ('/var/lib/quartermaster/scout-gpio-setup/lock',
-                         '/var/lib/quartermaster/cap-profile-switch/lock', '/run/quartermaster/cap-runtime/lock',
-                         CAP_PREFERENCE + '/lock'):
-                owned = self.root / name.lstrip('/')
-                record_name = 'preference.json' if name.startswith(CAP_PREFERENCE + '/') else 'receipt.json'
-                require(not os.path.lexists(owned.parent / record_name) or os.path.lexists(owned),
-                        'An existing cap operation is missing its owner lock; review it before updating.')
-                if os.path.lexists(owned):
-                    expected = PREFERENCE_TOOL if name.startswith(CAP_PREFERENCE + '/') else (
-                        'quartermaster-cap-runtime-v1' if name.startswith('/run/') else 'quartermaster-scout-gpio-setup-v1')
-                    require(read(owned, maximum=128) == (expected + '\n').encode(),
-                            'An existing cap owner lock has changed; review it before updating.')
-                    locks.enter_context(lock(owned, flock=True))
+            owner_locks(self.root, locks)
             if os.path.lexists(state / 'journal.json'):
                 self.previous_uncertain = True
-                prior = json.loads(read(state / 'journal.json'), object_pairs_hook=unique)
-                require(type(prior) is dict and set(prior) == {'schema', 'transaction', 'platform', 'package',
-                        'previous_version', 'version', 'sha256', 'phase'} and type(prior['schema']) is int
-                        and prior['schema'] == 1 and prior['phase'] == 'completed'
-                        and prior['platform'] in ROOTS and prior['package'] == self.release.identity(prior['platform'], prior['version'])[0]
-                        and re.fullmatch('[0-9a-f]{32}', prior['transaction'])
-                        and re.fullmatch('[0-9a-f]{64}', prior['sha256'])
-                        and type(prior['previous_version']) is str and 0 < len(prior['previous_version']) <= 80,
-                        'An earlier update is unfinished. Review the package state before another attempt.')
+                if journal(state / 'journal.json')['phase'] != 'completed':
+                    # A package manager may have repaired the interrupted package since.
+                    rows = installed(packages(self.run), self.package)
+                    require(len(rows) == 1 and rows[0][2] == 'install ok installed', 'An earlier update did not finish. ' +
+                            ('Restart the Pi to finish it, then check again.' if self.platform == 'pi' else
+                             'Reinstall Quartermaster from the AppStore, then check again.'))
                 self.previous_uncertain = False
             before = self.configured()
             require(before[2] == 'install ok installed', 'This package is held; review that choice in the system package manager.')
@@ -757,10 +836,7 @@ class Installer:
             require(not installed(packages(self.run), opposite), 'Both platform packages are present; resolve the package layout first.')
             active_users(self.root)
             saved = protected(self.root)
-            expected_after = dict(saved)
-            policy_path = str(self.root / AUTHORIZATION.lstrip('/'))
-            if self.platform == 'pi' and saved.get(policy_path) is None:
-                expected_after[policy_path] = (0, 0, 0o440, hashlib.sha256(PI_AUTHORIZATION).hexdigest())
+            expected_after = expected_protection(self.root, self.platform, saved)
             code, audit = self.run(['/usr/bin/dpkg', '--audit'])
             require(code == 0 and not audit.strip(), 'The package database needs attention before an app update.')
             transaction = uuid.uuid4().hex
@@ -795,20 +871,24 @@ class Installer:
                         'Host inputs changed before installation.')
                 require(self.deadline - time.monotonic() >= 130,
                         'Download and inspection used the update time budget. No installation was started; try again later.')
-                journal = dict(schema=1, transaction=transaction, platform=self.platform, package=self.package,
-                               previous_version=before[0], version=self.target, sha256=offer['sha256'], phase='installing')
+                record = dict(schema=1, transaction=transaction, platform=self.platform, package=self.package,
+                              previous_version=before[0], version=self.target, sha256=offer['sha256'], phase='installing')
                 self.started = True
-                publish(state / 'journal.json', journal)
-                code, _ = self.run(['/usr/bin/dpkg', '--force-confold', '--install', str(package_path)],
-                                   timeout=120, frontend_locked=True)
+                if self.platform == 'pi':  # Only the DIY package has the system-start unit that reads this.
+                    publish(state / 'resume', {'attempts': 0})
+                publish(state / 'journal.json', record)
+                code, _ = self.install(['/usr/bin/dpkg', '--force-confold', '--install', str(package_path)],
+                                       timeout=INSTALL_SECONDS, frontend_locked=True)
+                self.deadline = time.monotonic() + 60  # For the final checks of a slow but finished installation.
                 require(code == 0, 'The package installation did not complete. Review the retained update journal.')
                 require(self.configured()[0] == self.target, 'The requested version did not reach configured state.')
                 require(protected(self.root) == expected_after,
                         'A protected file changed during installation; review it before restarting.')
-                publish(state / 'journal.json', dict(journal, phase='completed'))
+                publish(state / 'journal.json', dict(record, phase='completed'))
+                (state / 'resume').unlink(missing_ok=True)
                 self.completed = True
                 return dict(schema=1, success=True, outcome_uncertain=False, restart_safe=True,
-                            version=self.target, reason='The selected app update is installed. Restarting Quartermaster.')
+                            version=self.target, reason='Quartermaster %s is installed. Settings and logs were kept.' % self.target)
             finally:
                 # Retain the verified archive with an uncertain transaction.
                 if not self.started or self.completed:
@@ -819,14 +899,33 @@ class Installer:
         try:
             return self.execute()
         except (Refused, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
-            safe = False
+            # This attempt changed nothing, and the next start opens the same files anyway.
+            safe = self.previous_uncertain
             try:
                 self.configured()
-                safe = not self.started and not self.previous_uncertain
+                safe = not self.started
             except (Refused, OSError, ValueError, KeyError, subprocess.SubprocessError):
                 pass
             return dict(schema=1, success=False, outcome_uncertain=self.started or self.previous_uncertain, restart_safe=safe,
                         reason=str(exc)[:220] or 'The update could not be completed.')
+
+
+def interruptible():
+    def interrupted(*_):
+        raise Refused('Update interrupted. Check the installed package and retained journal.')
+    for name in ('SIGTERM', 'SIGINT', 'SIGHUP'):
+        signal.signal(getattr(signal, name), interrupted)
+
+
+def resume_main():
+    interruptible()
+    try:
+        require(os.geteuid() == 0 and Path(__file__).absolute() == Path(HELPER), 'Use the installed administrator update helper.')
+        print(resume())
+        return 0
+    except (Refused, OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError) as exc:
+        print(str(exc)[:220], file=sys.stderr)
+        return 1
 
 
 def main(argv=None):
@@ -834,13 +933,12 @@ def main(argv=None):
     parser.add_argument('--platform', required=True, choices=tuple(ROOTS))
     parser.add_argument('--version', required=True)
     values = list(sys.argv[1:] if argv is None else argv)
+    if values == ['--resume']:
+        return resume_main()
     if len(values) != 4 or values[0] != '--platform' or values[2] != '--version':
         parser.error('Use exactly --platform PLATFORM --version VERSION.')
     args = parser.parse_args(values)
-    def interrupted(*_):
-        raise Refused('Update interrupted. Check the installed package and retained journal.')
-    for name in ('SIGTERM', 'SIGINT', 'SIGHUP'):
-        signal.signal(getattr(signal, name), interrupted)
+    interruptible()
     try:
         require(os.geteuid() == 0 and Path(__file__).absolute() == Path(HELPER), 'Use the installed administrator update helper.')
         root = Path(ROOTS[args.platform])

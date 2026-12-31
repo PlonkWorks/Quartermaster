@@ -82,6 +82,7 @@ def test_missing_sudo_permission_reopens_existing_app_with_clear_reason(monkeypa
 @pytest.mark.parametrize('outcome', ['success', 'refusal', 'uncertain'])
 def test_actual_wrapper_preserves_result_display_and_safe_restart_boundary(monkeypatch, platform, display, outcome):
     from tools import update_client as entry
+    monkeypatch.setenv(client.NOTICE, '')  # The wrapper sets it for the app it starts; restore it afterwards.
     root = client.ROOTS[platform].absolute()
     monkeypatch.setattr(entry, 'ROOTS', tuple(p.absolute() for p in entry.ROOTS))
     monkeypatch.setattr(client, 'ROOTS', {key: path.absolute() for key, path in client.ROOTS.items()})

@@ -15,7 +15,7 @@ POLICY = Path(__file__).parents[1] / 'packaging/quartermaster-updates.sudoers'
 def arguments():
     rules = [line for line in POLICY.read_text().splitlines() if line and not line.startswith('#')]
     assert len(rules) == 1
-    prefix = '_quartermaster ALL=(root) NOPASSWD: /usr/bin/python3 '
+    prefix = '_quartermaster, %quartermaster-radio ALL=(root) NOPASSWD: /usr/bin/python3 '
     assert rules[0].startswith(prefix)
     return rules[0][len(prefix):]
 
@@ -47,7 +47,7 @@ def test_visudo_and_policy_parser_accept_exact_account_command_and_no_extra_priv
     value = json.loads(converted)
     assert set(value) == {'User_Specs'} and len(value['User_Specs']) == 1
     rule = value['User_Specs'][0]
-    assert rule['User_List'] == [{'username': '_quartermaster'}]
+    assert rule['User_List'] == [{'username': '_quartermaster'}, {'usergroup': 'quartermaster-radio'}]
     assert rule['Host_List'] == [{'hostname': 'ALL'}]
     assert rule['Cmnd_Specs'] == [dict(runasusers=[{'username': 'root'}], Options=[{'authenticate': False}],
         Commands=[{'command': '/usr/bin/python3 ' + arguments()}])]

@@ -181,6 +181,7 @@ def build(out, target="cardputer"):
             copy_linux_text(HERE / "packaging" / unit, units / unit)
         if pi:
             copy_linux_text(HERE / "packaging/quartermaster@.service", units / "quartermaster@.service")
+            copy_linux_text(HERE / "packaging/quartermaster-update-resume.service", units / "quartermaster-update-resume.service")
             authorization = stage / 'etc/sudoers.d/quartermaster-updates'
             authorization.parent.mkdir(parents=True)
             copy_linux_text(HERE / 'packaging/quartermaster-updates.sudoers', authorization)

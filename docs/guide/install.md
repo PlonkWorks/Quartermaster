@@ -50,7 +50,7 @@ Earlier versions only check and direct you to the AppStore or a package download
 
 1. Stop the wardrive, Recon, node mode, flashing and any active radio tool. Finish saving any current log.
 2. Open **Settings > Check for updates**. When the screen says the version is verified and ready, press **OK**, then choose **Install** in the confirmation. Checking alone never installs anything.
-3. Keep power connected. Quartermaster closes its connections and GPS worker before downloading and installing the selected app package. The verified installed app then reopens with the same display selection.
+3. Keep power connected. This can take a few minutes, and the screen of a DIY Pi can stay dark until the app reopens. Quartermaster closes its connections and GPS worker before downloading and installing the selected app package. The verified installed app then reopens with the same display selection.
 
 The Cardputer uses `quartermaster_<version>_all.deb` from the matching stable `v<version>` release. A DIY Pi uses `quartermaster-pi_<version>_all.deb` from `pi-v<version>`. Drafts, pre-releases, a missing authoritative SHA256 digest, a package for another platform, and a same-version install or downgrade are refused. The helper rechecks the release and downloaded bytes after confirmation.
 
@@ -60,11 +60,11 @@ An active cap runtime owner or remembered startup cap must remain compatible wit
 
 ### If installation is refused or interrupted
 
-- **Administrator permission required:** normal login accounts use their existing noninteractive administrator permission. The Pi package gives only the dedicated DIY image account, `_quartermaster`, permission to run the fixed Pi updater command for a numeric release version. It adds no shell or general Python permission. Other restricted accounts may need administrator setup or the existing manual package route. The package retains administrator edits to its narrow policy file.
+- **No permission to install updates:** on the Cardputer, the login account uses its existing passwordless administrator permission. The Pi package gives the DIY image account, `_quartermaster`, and members of the `quartermaster-radio` group permission to run the fixed Pi updater command for a numeric release version. The package adds regular login users to that group. It adds no shell or general Python permission. Other restricted accounts use the manual package route or the AppStore. The package retains administrator edits to its narrow policy file.
 - **Required packages missing or too old:** install the named prerequisites through the system package manager, then check again. The updater does not perform an automatic dependency repair or a system upgrade.
 - **Recording, node work, a radio owner or an unfinished cap operation:** finish that operation through its normal screen or owner first. The updater does not stop a recording to make room for an install.
 - **Download, digest or preflight refusal:** when the existing package is still configured, Quartermaster reopens and shows the reason.
-- **Update outcome unknown or installation incomplete:** do not press Install repeatedly. The updater retains `/var/lib/quartermaster-app-update/journal.json` and the verified archive under `/var/cache/quartermaster-update/` for administrator review. It does not roll back or retry a partial package transaction automatically. If safe restart cannot be verified, it returns to the launcher or leaves the DIY service stopped; the error is available in the launching terminal or service log. Review the installed package state and journal before repairing or starting it again.
+- **Update outcome unknown or installation incomplete:** do not press Install repeatedly. The updater retains `/var/lib/quartermaster-app-update/journal.json` and the verified archive under `/var/cache/quartermaster-update/`. If safe restart cannot be verified, it returns to the launcher or leaves the DIY service stopped; the error is available in the launching terminal or service log. **On a DIY Pi, restart the Pi.** Before the app opens, it finishes installing the same verified archive, trying at most three starts. If that fails, install the Pi package by hand. **On the Cardputer, reinstall Quartermaster from the AppStore.** The updater does not roll back to the earlier version.
 
 When no installable package is verified, the check can still show these earlier check messages:
 

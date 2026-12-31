@@ -174,3 +174,14 @@ def test_actual_linked_diy_handoff_keeps_hat_after_cleanup_and_checks_gps(monkey
         restart_linked_app(app, SimpleNamespace(is_alive=lambda: alive), display, cleanup)
     assert calls == (['cleanup'] if alive else ['cleanup', ('handoff', ('pi', '1.5.18', 'st7789-240', None)), 'reopen'])
     assert 'QUARTERMASTER_HAT_FD' not in os.environ
+
+
+@pytest.mark.parametrize('profile,size', [('st7735-128', (128, 128)), ('st7789-240', (240, 240)), ('cardputer', (320, 170))])
+def test_the_display_can_keep_a_clear_update_message_while_the_app_is_closed(tmp_path, monkeypatch, profile, size):
+    from tests.fakes import Display
+    monkeypatch.setattr(Display, 'profile', profile, raising=False)
+    monkeypatch.setattr(Display, 'width', size[0], raising=False)
+    monkeypatch.setattr(Display, 'height', size[1], raising=False)
+    from tests.test_ui import make_app
+    frame = make_app(tmp_path).update_handoff_frame('1.5.18')
+    assert frame.size == size and len(frame.convert('RGB').getcolors(1 << 16)) > 2

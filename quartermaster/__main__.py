@@ -330,6 +330,13 @@ def main(argv=None, *, scout_profile=None):
                 preserve_cap_frame = True
             except Exception:
                 faults.note('Cap handoff display')
+        update = getattr(app, '_update_target', None)
+        if update is not None and (cardputer or linked_hat):
+            try:
+                display.show(app.update_handoff_frame(update[1]))
+                preserve_cap_frame = cardputer
+            except Exception:
+                faults.note('Update display')
         if linked_hat and (isinstance(getattr(app, "restart_for", None), str) or
                            getattr(app, '_update_target', None) is not None):
             restart_linked_app(app, worker, display, cleanup)

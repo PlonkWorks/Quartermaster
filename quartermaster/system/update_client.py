@@ -14,7 +14,7 @@ ROOTS = {'cardputer': Path('/usr/share/APPLaunch/apps/quartermaster'),
 HELPER = Path('/usr/lib/quartermaster/update_install.py')
 PYTHON = '/usr/bin/python3'
 NOTICE = 'QUARTERMASTER_UPDATE_RESULT'
-TIMEOUT = 480
+TIMEOUT = 840  # Above the helper's own preparation and installation limits together.
 UNKNOWN = 'Update outcome is unknown. Check the installed package before trying again.'
 STABLE_VERSION = re.compile(r'(?:0|[1-9][0-9]{0,5})(?:\.(?:0|[1-9][0-9]{0,5})){2}')
 
@@ -91,7 +91,8 @@ def invoke(platform, target):
             return failure()
         if not run.stdout.strip() and run.returncode and any(message in run.stderr for message in (
                 b'sudo: a password is required', b'is not allowed to execute', b'is not in the sudoers file')):
-            return failure('Administrator permission is required to install this update.', uncertain=False, restart_safe=True)
+            return failure('This account has no permission to install updates. ' +
+                           ('Install the Pi package by hand.' if platform == 'pi' else 'Use the AppStore.'), uncertain=False, restart_safe=True)
         result = clean(json.loads(run.stdout))
         if result['success'] and (run.returncode or result.get('version') != target):
             return failure()

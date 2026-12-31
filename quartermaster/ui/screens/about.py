@@ -42,9 +42,8 @@ class Updates(Screen):
             color = self.COLORS.get(state, AMBER)
         for i, line in enumerate(c.wrap(text, W - 20, font("ui", 10))[:3]):
             c.text((10, TOP + 24 + i * 14), line, font("ui", 10), color)
-        install = "Use the DIY package to update your Pi." if app.square else "Use the AppStore on the Cardputer."
         note = c.wrap('Install asks first, then closes and reopens the app. Settings and logs stay.' if app.update_offer
-                      else 'Updates install only after confirmation. ' + install, W - 20, font("ui", 8))[:3]
+                      else 'Updates install only after confirmation.', W - 20, font("ui", 8))[:3]
         for i, line in enumerate(note):
             c.text((10, CONTENT_BOTTOM - 2 - (len(note) - i) * 11), line, font("ui", 8), FAINT)
 
