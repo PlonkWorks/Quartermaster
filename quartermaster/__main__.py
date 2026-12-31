@@ -79,15 +79,51 @@ def restart_linked_app(app, worker, display, cleanup):
             os.environ.pop('QUARTERMASTER_HAT_FD', None)
 
 
-def main(argv=None, *, scout_profile=None):
+def build_parser():
     parser = argparse.ArgumentParser(prog="quartermaster", description="Quartermaster wardriver")
-    parser.add_argument("--display", choices=("cardputer", "st7735-128", "st7789-240", "r36max"), default="cardputer",
-                        help="CardputerZero, Waveshare 1.44-inch / 1.3-inch LCD HAT, or R36MAX")
+    parser.add_argument("--display", choices=("cardputer", "st7735-128", "st7789-240", "r36max", "whisplay"),
+                        default="cardputer",
+                        help="CardputerZero, Waveshare 1.44-inch / 1.3-inch LCD HAT, R36MAX, "
+                             "or Whisplay HAT+ (Pi 5 touch)")
     parser.add_argument("--no-splash", action="store_true", help="skip the boot animation")
     parser.add_argument("--probe", action="store_true", help="print the adapters and GPS ports found, then exit")
     parser.add_argument("--version", action="store_true", help="print the version, then exit")
     parser.add_argument("--pi-aio-config", help="verified Pi 5 DIY AIO wiring profile (Waveshare only)")
-    args = parser.parse_args(argv)
+    parser.add_argument("--selftest", action="store_true",
+                        help="whisplay bring-up diagnostic (test frame + touch crosshair), then exit")
+    return parser
+
+
+def main(argv=None, *, scout_profile=None):
+    args = build_parser().parse_args(argv)
+    if args.selftest and args.display != "whisplay":
+        print("--selftest is only available with --display whisplay.", file=sys.stderr)
+        return 2
+    if args.display == "whisplay":
+        # A self-contained bring-up diagnostic that creates no files, so it runs before the
+        # process umask / PATH setup the real app flow needs. The full touch UI lands in Phase 2.
+        if not args.selftest:
+            print("The whisplay profile currently supports --selftest only "
+                  "(the full touch UI lands in Phase 2).", file=sys.stderr)
+            return 2
+        from quartermaster.ui.whisplay import WhisplayDisplay, WhisplayTouch, run_selftest
+        try:
+            display = WhisplayDisplay()
+            try:
+                touch = WhisplayTouch()
+            except BaseException:
+                display.close()
+                raise
+        except (OSError, ImportError) as exc:
+            # Absent Goodix, non-32bpp fb, or the compositor still holding the DRM master.
+            print("Cannot open %s display or controls: %s" % (args.display, exc), file=sys.stderr)
+            return 2
+        try:
+            run_selftest(display, touch)
+        finally:
+            touch.close()
+            display.close()
+        return 0
     os.umask(0o077)
     # iw and the other radio tools live in /usr/sbin. The launcher's PATH has it, but a login shell's PATH on
     # Raspberry Pi OS does not, and without it a `quartermaster` started from a terminal finds no Wi-Fi bands
