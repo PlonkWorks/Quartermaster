@@ -1,6 +1,7 @@
 """LoRa mesh wardriving with the Cap LoRa-1262: the radio, the packets, the nodes, the file and the uploads."""
 
 import base64
+import csv
 import errno
 import gzip
 import hashlib
@@ -1077,3 +1078,15 @@ def test_a_mesh_journal_that_cannot_be_removed_is_told_when_the_wardrive_is_thro
         unlink(path, missing_ok=missing_ok)
     monkeypatch.setattr(Path, "unlink", refuse)
     assert listener.discard() is False and listener.journal.exists() and listener.count == 0
+
+
+def test_a_node_name_that_looks_like_a_formula_is_plain_text_in_the_summary_only(tmp_path):
+    path = tmp_path / "quartermaster_20261118-110640.mesh.json.gz"
+    store = heard_store()
+    node = next(iter(store.nodes.values()))
+    node.name, node.short_name = '=HYPERLINK("x")', "+1"
+    assert mesh.write(path, store, NOW + 60)
+    row = next(csv.DictReader(mesh.summary_path(path).open(newline="")))
+    values = list(row.values())
+    assert values[2] == "'=HYPERLINK(\"x\")" and values[3] == "'+1" and values[4] == "ROUTER"
+    assert mesh.load(path)["nodes"][0]["name"] == '=HYPERLINK("x")'
