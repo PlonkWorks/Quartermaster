@@ -367,13 +367,17 @@ class App:
         self._top_connector_effective = "auto"
         self._top_connector_boot = ""
         self._cap_startup_reason = cap_startup_reason if self.cardputer and isinstance(cap_startup_reason, str) else ''
+        self._cap_remembered_profile = None
         self._top_connector_fault = self.cardputer and (top_connector_fault is True or bool(self._cap_startup_reason))
         self._scout_profile = scout_profile if self.cardputer else None
         self.companion_top_reserved = False
         if self.cardputer:
             from quartermaster.nodes import scout_route
-            from quartermaster.system import cap_runtime_state
+            from quartermaster.system import cap_preference_state, cap_runtime_state
             from quartermaster.system import cap_startup
+            preference = cap_preference_state.status()
+            if preference is not None:
+                self._cap_remembered_profile = preference.get('remembered_profile')
             self._cap_startup_reason = self._cap_startup_reason or cap_startup.configuration_reason(cfg) or cap_startup.header_reason()
             self._top_connector_fault = self._top_connector_fault or bool(self._cap_startup_reason)
             runtime = cap_runtime_state.status()
@@ -524,14 +528,12 @@ class App:
             if result is not None and result.get('requested_action') == 'restore' and result.get('ready') \
                     and not result.get('blocked') and not self._cap_startup_reason:
                 result = None  # A verified restore has no pending fitted-cap choice.
-            if result is None and self._cap_startup_reason:
+            if result is None and self._cap_startup_reason and not cap_startup.expected_pause(self._cap_startup_reason):
                 result = cap_profile_client.failure(self._cap_startup_reason, 'startup_blocked')
                 from quartermaster.system import cap_preference_state
                 preference = cap_preference_state.status()
                 if preference is not None and preference.get('remembered_profile') in cap_profile_client.TARGETS:
                     result['intended_profile'] = preference['remembered_profile']
-                    if self._cap_startup_reason == cap_startup.CONFIRM_FITTED:
-                        result['code'] = 'cap_confirmation'
             if result is not None:
                 from quartermaster.ui.cap_switch import CapSwitch
                 self._cap_profile_watch = cap_profile_client.Watch()
@@ -748,6 +750,18 @@ class App:
         c.text_center(W // 2, 78, text, font("bold", 11), GOLD)
         self.display.show(c.image)
         self._deaf = True
+
+    def cap_handoff_frame(self, target):
+        """A passive transition frame retained while the closed app hands off."""
+        from quartermaster.ui.cap_switch import NAMES
+        if target not in NAMES:
+            raise ValueError('Unknown cap handoff target')
+        c = Canvas()
+        c.text_center(W // 2, 30, ui_message("SWITCH CAP"), font("bold", 12), GOLD)
+        c.text_center(W // 2, 62, ui_message("Switching to %s") % NAMES[target], font("bold", 14), TEXT)
+        c.text_center(W // 2, 94, ui_message("Please wait for Quartermaster to reopen."), font("ui", 10), MUTED)
+        c.text_center(W // 2, 113, ui_message("No system reboot is needed."), font("ui", 10), MUTED)
+        return c.image
 
     def save(self):
         try:
@@ -2494,10 +2508,17 @@ class App:
                    CLOSING_SECONDS)
 
     def booted(self):
-        if self._cap_startup_reason:
-            return  # Keep the fitted-cap choice visible; preserve saved Auto start.
+        from quartermaster.system import cap_startup
+        from quartermaster.ui.cap_switch import CapSwitch
+        paused = cap_startup.expected_pause(self._cap_startup_reason)
+        if self._cap_startup_reason and not paused:
+            return  # An uncertain owner still needs an explicit inspection.
+        if isinstance(self.screen, CapSwitch) and self.screen.result is not None:
+            return  # Keep an explicit handoff result visible without changing Auto start.
         if self.cfg.get("auto_start"):
             self.start_wardrive(ask=False)
+        elif paused:
+            self.toast(ui_message("Header paused; open Switch cap when needed"), GOLD, 7)
         elif not accounts.ready(self.accounts()):
             self.toast(ui_message("Add your upload keys under Settings > Keys"), GOLD, 5)
         if self._restored:

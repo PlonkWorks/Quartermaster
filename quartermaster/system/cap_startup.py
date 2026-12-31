@@ -1,8 +1,8 @@
-"""Confirm a remembered cap before acquiring header devices in a new boot.
+"""Keep an unconfirmed remembered cap passive during normal app startup.
 
 The durable preference is a privileged owner's decision, not hardware detection.
-The first launch shows the remembered choice before any restoration or probe.
-Same-boot verified owners remain usable without repeating confirmation.
+The app can use independent resources without restoring or probing the header.
+Explicit Use this cap activates it; same-boot verified owners stay usable.
 """
 from pathlib import Path
 import re
@@ -11,7 +11,12 @@ from quartermaster.system.language import message as ui_message
 
 _startup_failure = ''
 OWNED = ui_message('The selected cap owns the header. Use Switch cap for Scout or LoRa; other header modes need separate setup.')
-CONFIRM_FITTED = ui_message('Confirm the fitted cap with Use this cap. Header use is paused; no system reboot is needed.')
+CONFIRM_FITTED = ui_message('Header paused. Open Switch cap to use a fitted cap. USB radios and USB GPS remain available.')
+
+
+def expected_pause(reason):
+    """An inactive header is optional; an uncertain owner is still a failure."""
+    return reason == CONFIRM_FITTED
 
 
 def _valid_boot(value):

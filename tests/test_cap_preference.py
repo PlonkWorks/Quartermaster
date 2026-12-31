@@ -120,6 +120,28 @@ def test_normal_boot_restores_fresh_owner_and_does_not_rewrite_preference(machin
     assert machine.switch_paths.settings.read_bytes() == machine.saved['/home/pi/.config/quartermaster/config.json']
 
 
+def test_remembered_lora_after_boot_can_select_scout_without_reactivating_lora(machine):
+    from quartermaster.system import cap_startup
+    remember(machine, 'lora')
+    previous = record(machine)
+    normal_boot(machine)
+    before = runtime_tests.switch_tests.snapshot(machine)
+    assert status(machine)['remembered_profile'] == 'lora'
+    assert status(machine)['startup_restore_needed']
+    assert cap_startup.header_reason(root=machine.paths.root, owner=os.geteuid()) == cap_startup.CONFIRM_FITTED
+    assert not machine.kernel.calls
+    assert runtime_tests.switch_tests.snapshot(machine) == before
+    assert runtime.public.live_profile(machine.paths.root) == 'scout'
+    result = remember(machine, 'scout')
+    assert result['ready'] and result['runtime_profile'] == result['remembered_profile'] == 'scout'
+    assert 'add' not in machine.kernel.calls and 'remove' not in machine.kernel.calls
+    assert record(machine)['target_profile'] == 'scout'
+    assert record(machine)['selected_boot'] != previous['selected_boot']
+    assert not status(machine)['blocked']
+    assert machine.switch_paths.settings.read_bytes() == machine.saved['/home/pi/.config/quartermaster/config.json']
+    assert machine.paths.config.read_bytes() == machine.saved['/boot/firmware/config.txt']
+
+
 def test_boot_applied_lora_without_runtime_ownership_is_not_adopted(machine):
     switch.select(machine.switch_paths, machine.source, 'lora')
     boot_layout(machine, 'lora')

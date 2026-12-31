@@ -9,6 +9,20 @@ import tempfile
 import threading
 
 
+def scout_power_startup(rails, profile, *, cardputer=False, paused=False):
+    """A confirmed Scout owns top power independently of the chosen GPS."""
+    if not cardputer or paused:
+        return None, ''
+    from quartermaster.nodes.scout_companion import runtime_power_claim
+    from quartermaster.system.power import RAILS
+    try:
+        return runtime_power_claim(rails, profile, cardputer=True), ''
+    except OSError as exc:
+        # Keep USB GPS available without repeating the failed top write.
+        rails.paths = [path for path in rails.paths if path != RAILS[0]]
+        return None, str(exc)
+
+
 def handoff_cap_request(app, worker):
     """Activate only after the app and its GPS owner have completed shutdown."""
     target = getattr(app, '_cap_profile_target', None)
@@ -190,13 +204,15 @@ def main(argv=None, *, scout_profile=None):
     if not cardputer and cfg.get("gps_source") == "/dev/ttyS0":
         cfg["gps_source"] = "auto"  # A setting carried over from a Cardputer's Cap / Grove connector.
     linked_hat = not cardputer and not handheld and "QUARTERMASTER_HAT_FD" in os.environ
+    preserve_cap_frame = False
     with ExitStack() as cleanup:
         try:
             if cardputer:
                 from quartermaster.ui.display import FramebufferDisplay
                 from quartermaster.ui.keys import EvdevInput
                 display = FramebufferDisplay()
-                cleanup.callback(display.close)
+                cleanup.callback(lambda: display.close(clear=False)
+                                 if preserve_cap_frame and not worker.is_alive() else display.close())
                 keyboard = EvdevInput()
             elif handheld:
                 from quartermaster.ui.r36max import HandheldIO
@@ -251,6 +267,12 @@ def main(argv=None, *, scout_profile=None):
         cleanup.callback(rails.restore_all)
         cleanup.callback(board.close)
         board.prepare()
+        scout_power, power_error = scout_power_startup(rails, scout_profile, cardputer=cardputer,
+                                                       paused=bool(cap_startup_reason))
+        if scout_power is not None:
+            cleanup.callback(rails.restore, scout_power)
+        if power_error:
+            cap_startup_reason, connector_fault = power_error, True
         gps = GPS(cfg.get("gps_source", "auto"), candidates=gps_ports, rails=rails, power=cfg.get("gps_power", True))
         if cap_startup_reason:
             gps.allow_uart = False
@@ -302,6 +324,12 @@ def main(argv=None, *, scout_profile=None):
         if replaced and replaced != __version__:
             app.toast("Updated from %s to %s." % (replaced, __version__), GREEN, 6)
         app.run()
+        if cardputer and getattr(app, '_cap_profile_target', None) in ('scout', 'lora'):
+            try:
+                display.show(app.cap_handoff_frame(app._cap_profile_target))
+                preserve_cap_frame = True
+            except Exception:
+                faults.note('Cap handoff display')
         if linked_hat and (isinstance(getattr(app, "restart_for", None), str) or
                            getattr(app, '_update_target', None) is not None):
             restart_linked_app(app, worker, display, cleanup)

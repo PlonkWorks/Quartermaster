@@ -1,4 +1,4 @@
-"""Fresh boots confirm the fitted cap before restoration or header discovery."""
+"""Fresh boots leave optional caps passive while independent resources work."""
 from copy import deepcopy
 from pathlib import Path
 from types import SimpleNamespace
@@ -78,29 +78,33 @@ def test_fresh_boot_does_not_need_a_handoff_to_present_the_choice(monkeypatch):
 
 @pytest.mark.parametrize('target,index,chosen', [('scout', 0, 'scout'), ('lora', 1, 'lora'),
                                                 ('scout', 0, 'lora'), ('lora', 1, 'scout')])
-def test_new_boot_highlights_remembered_choice_and_defers_auto_start(tmp_path, monkeypatch, drawn,
-                                                                  target, index, chosen):
+def test_new_boot_opens_home_and_explicit_switch_keeps_remembered_choice(tmp_path, monkeypatch, drawn,
+                                                                      target, index, chosen):
     from tests.test_ui import make_app, screen_text, press
     from quartermaster.ui.cap_switch import CapSwitch
+    from quartermaster.ui.screens import Home
     from quartermaster.ui.screens.dialogs import Confirm
     monkeypatch.setattr(cap_preference_state, 'status', lambda **_: preference(target=target))
     monkeypatch.setattr(client, 'handoff', lambda **_: pytest.fail('No automatic header action'))
     assert cap_startup.begin() == cap_startup.CONFIRM_FITTED
     app = make_app(tmp_path, auto_start=True, deep_scan=True, gps_source='/dev/ttyUSB0')
     before = deepcopy(app.cfg)
-    requests = []
-    app.start_wardrive = lambda **_: pytest.fail('Auto start must wait for cap confirmation')
+    requests, starts = [], []
+    app.start_wardrive = lambda **kwargs: starts.append(kwargs)
     app.cap_profile_request = requests.append
     app.cap_profile_status = lambda **_: dict(runtime_supported=True, can_remember=True,
         blocked=False, active_profile='scout', prepared_profile='scout', remembered_profile=target,
         preference_enabled=True, startup_restore_needed=True, runtime_pending=False, preference_pending=False)
-    assert isinstance(app.screen, CapSwitch) and app.screen.index == index
+    assert isinstance(app.screen, Home), 'An inactive optional cap must not force a startup dialog'
     app.booted()
+    assert starts == [dict(ask=False)]
     assert app.companion_top_reserved and not app.gps.allow_uart
+    app.push(CapSwitch(app._cap_remembered_profile))
+    assert app.screen.index == index
     text = ' '.join(screen_text(app, drawn).split())
-    assert 'Confirm the fitted cap' in text and 'Last ' not in text
+    assert 'Host now Paused' in text and 'Continue without cap' in text and 'Last ' not in text
     if target == chosen == 'lora':
-        app.compose().save(tmp_path / 'cap-switch-first-boot.png')
+        app.compose().save(tmp_path / 'cap-switch-paused.png')
     press(app, 'R')
     assert requests == []
     if chosen != target:
@@ -127,7 +131,7 @@ def test_same_boot_verified_owner_keeps_auto_start_behavior(tmp_path, monkeypatc
     app.shutdown()
 
 
-def test_confirmation_screen_app_run_cannot_probe_header_or_connect_scout(tmp_path, monkeypatch):
+def test_normal_home_startup_cannot_probe_paused_header_or_connect_scout(tmp_path, monkeypatch):
     from tests.test_ui import make_app
     from quartermaster.nodes import scout_companion
     monkeypatch.setattr(cap_preference_state, 'status', lambda **_: preference())
@@ -147,6 +151,92 @@ def test_confirmation_screen_app_run_cannot_probe_header_or_connect_scout(tmp_pa
     app.run()
     assert cap._thread is None and app._scout_auto_worker is None
     assert app.cfg['auto_start'] and app.cfg['lora'] and app.cfg['scout_companion_enabled']
+
+
+def test_expected_pause_home_notice_and_hardware_action_preserve_preferences(tmp_path, monkeypatch, drawn):
+    from tests.test_ui import make_app, press
+    from quartermaster.ui.screens import Home, Hardware
+    from quartermaster.ui.cap_switch import CapSwitch
+    monkeypatch.setattr(cap_preference_state, 'status', lambda **_: preference())
+    app = make_app(tmp_path, fix=dict(valid=False, source='none'), auto_start=False, deep_scan=True)
+    app.hw.gps_ports = []
+    before = deepcopy(app.cfg)
+    assert isinstance(app.screen, Home)
+    app.booted()
+    assert 'Header paused' in app.toast_text
+    app.toast_until = 0
+    app.compose().save(tmp_path / 'cap-home-paused.png')
+    page = Hardware()
+    app.push(page)
+    cards = page.cards(app)
+    page.top = next(index for index, card in enumerate(cards) if card.get('switch_cap'))
+    assert 'Remembered cap: LoRa Cap' == cards[page.top]['title']
+    assert ('OK', 'Switch cap') in page.hints(app)
+    app.compose().save(tmp_path / 'cap-hardware-paused.png')
+    press(app, 'ENTER')
+    assert isinstance(app.screen, CapSwitch) and app.screen.index == 1
+    assert app.cfg == before
+    app.shutdown()
+
+
+@pytest.mark.parametrize('source,plugged,paused,expected', [
+    ('none', False, True, 'Header GPS is paused'),
+    ('/dev/ttyUSB0', False, True, 'searching for satellites'),
+    ('none', True, True, 'USB GPS found'),
+    ('none', False, False, 'No GPS found'),
+])
+def test_gps_pause_explanation_never_hides_usb_receiver(tmp_path, monkeypatch, source, plugged, paused, expected):
+    from tests.test_ui import make_app
+    from quartermaster.ui.screens.wardrive import gps_wait, gps_help, header_gps_paused
+    from quartermaster.ui.screens import Hardware, Home
+    monkeypatch.setattr(cap_preference_state, 'status', lambda **_: preference() if paused else None)
+    app = make_app(tmp_path, fix=dict(valid=False, source=source), gps_source='auto')
+    app.hw.gps_ports = [dict(kind='usb', likely=True, label='USB GPS')] if plugged else []
+    fix = app.gps.snapshot()
+    title, detail = gps_wait(app, dict(gps=fix, gps_weak=False))
+    assert expected in title
+    gps_card = next(card for card in Hardware().cards(app) if card['tag'] == 'GPS')
+    assert ('Header GPS is paused' in gps_card['title']) == (paused and not plugged and source == 'none')
+    assert header_gps_paused(app) == (paused and not plugged and source == 'none')
+    if paused and not plugged and source == 'none':
+        assert 'Switch cap' in detail and 'USB GPS' in gps_help(app)
+        assert Home().subtitle('Hardware', app)[0] == 'Header paused'
+    app.shutdown()
+
+
+def test_paused_header_does_not_hide_live_usb_fix_or_disabled_gps(tmp_path, monkeypatch):
+    from tests.test_ui import make_app
+    from quartermaster.ui.screens.wardrive import header_gps_paused, gps_wait
+    from quartermaster.ui.screens import Hardware, Home
+    monkeypatch.setattr(cap_preference_state, 'status', lambda **_: preference())
+    app = make_app(tmp_path, gps_source='/dev/ttyUSB0')
+    assert not header_gps_paused(app) and Home().subtitle('Hardware', app)[0] == 'GPS fix'
+    assert 'Header' not in next(card for card in Hardware().cards(app) if card['tag'] == 'GPS')['title']
+    app.cfg['gps_source'] = 'off'
+    assert gps_wait(app, dict(gps=app.gps.snapshot(), gps_weak=False))[0] == 'GPS is off in Settings'
+    app.shutdown()
+
+
+def test_scout_status_explains_inactive_header_without_claiming_another_cap(tmp_path, monkeypatch):
+    from tests.test_ui import make_app
+    from quartermaster.ui import scout_gpio
+    monkeypatch.setattr(cap_preference_state, 'status', lambda **_: preference())
+    app = make_app(tmp_path)
+    ready, reason = scout_gpio.companion_host_status(app)
+    assert not ready and reason == cap_startup.CONFIRM_FITTED and 'another cap' not in reason
+    app.shutdown()
+
+
+@pytest.mark.parametrize('selected', ['/dev/ttyUSB0', '/dev/ttyACM0', 'gpsd'])
+def test_missing_selected_independent_gps_is_not_blamed_on_header(tmp_path, monkeypatch, selected):
+    from tests.test_ui import make_app
+    from quartermaster.ui.screens.wardrive import header_gps_paused, gps_wait
+    monkeypatch.setattr(cap_preference_state, 'status', lambda **_: preference())
+    app = make_app(tmp_path, fix=dict(valid=False, source='none'), gps_source=selected)
+    app.hw.gps_ports = []
+    assert not header_gps_paused(app)
+    assert gps_wait(app, dict(gps=app.gps.snapshot(), gps_weak=False))[0] == 'No GPS found'
+    app.shutdown()
 
 
 def test_probe_excludes_header_and_reports_blocker_but_keeps_usb_gps(monkeypatch, capsys):
@@ -201,6 +291,10 @@ def test_app_exposes_startup_failure_and_preserves_user_choices(tmp_path, monkey
     assert isinstance(app.screen, CapSwitch) and app.screen.result['blocked']
     assert not app.top_board.active
     assert app.cfg == before and app.cfg['deep_scan'] and app.cfg['top_usb']
+    app.cfg['auto_start'] = True
+    monkeypatch.setattr(app, 'start_wardrive', lambda **_: pytest.fail('An uncertain owner must remain visible'))
+    app.booted()
+    assert app.cfg['auto_start']
     app.shutdown()
 
 

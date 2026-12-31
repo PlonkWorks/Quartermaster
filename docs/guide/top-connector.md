@@ -10,8 +10,10 @@ Role, Wi-Fi bands and Bluetooth controls.
 To exchange Scout and LoRa host profiles, use the separate [Switch cap](switch-cap.md)
 screen from either cap's check page. On a supported prepared host, it activates
 and remembers the fitted cap after the app closes, then reopens Quartermaster
-without another system reboot. After each normal reboot, the first launch shows
-the remembered cap for confirmation before using the header. Later app launches
+without another system reboot. After a normal reboot, the app opens its normal
+menu with the remembered cap shown in Hardware and header use paused. Open
+Switch cap to activate the fitted cap when needed, or continue normally with no
+cap and use independent USB services. Later app launches
 in the same boot keep the verified choice. A selected cap owns the header: conflicting USB, C5 Serial and top-board
 changes are refused with an explanation. Other accessory setups require their
 separate preparation; users without a selected cap retain the workflow below.

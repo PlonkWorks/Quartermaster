@@ -52,8 +52,12 @@ For a change between Scout and the LoRa cap, use **GPIO link > S: Switch cap**.
 The shared [Switch cap screen](guide/switch-cap.md) shows the running host profile
 separately from the remembered cap. **Use this cap** closes the app cleanly,
 activates and remembers the fitted cap, and reopens without an extra system reboot.
-After a normal reboot, confirm the physically fitted cap on this screen before
-header GPS, Scout or LoRa starts. Later app launches in that boot keep the verified choice.
+After a normal reboot, the app opens its normal menu with header use paused.
+Activate the physically fitted cap on Switch cap when needed; a Cardputer with
+no cap can continue using its independent radios and USB GPS. Later app launches
+in that boot keep the verified choice. A verified Scout has its own shared power
+claim, so using USB GPS does not leave Scout unpowered or interrupt it during a
+C5 reconnect.
 A removed Scout
 does not by itself release the running Scout profile's pins. USB-board activation
 remains under Top connector; it is not a Scout setting.

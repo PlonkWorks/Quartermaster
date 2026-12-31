@@ -216,9 +216,10 @@ def test_successful_return_selects_lora_and_does_not_repeat_activation(tmp_path,
     monkeypatch.setattr(client, 'Watch', lambda: watch)
     monkeypatch.setattr(client, 'context_ready', lambda *_: True)
     monkeypatch.setenv(client.NOTICE, json.dumps(result))
-    app = make_app(tmp_path)
+    app = make_app(tmp_path, auto_start=True)
     requests = []
     monkeypatch.setattr(app, 'cap_profile_request', requests.append)
+    monkeypatch.setattr(app, 'start_wardrive', lambda **_: pytest.fail('Do not hide an explicit handoff result'))
     page = app.screen
     assert isinstance(page, cap_switch.CapSwitch) and page.index == 1
     text = ' '.join(screen_text(app, drawn).split())
@@ -249,3 +250,70 @@ def test_explicit_recheck_can_clear_uncertain_startup_after_owner_finishes(tmp_p
     assert isinstance(app.screen, Confirm), 'Explicit confirmation must allow a clean app handoff after uncertainty'
     press(app, 'Y')
     assert requests == ['lora']
+
+
+def test_continue_without_cap_is_navigation_only_for_inactive_header(tmp_path, drawn):
+    from quartermaster.system import cap_startup
+    from quartermaster.ui.screens import Home
+    app, page, state, reads, requests = setup(tmp_path)
+    app._cap_startup_reason = cap_startup.CONFIRM_FITTED
+    state.update(runtime_profile=None, preference_enabled=True, remembered_profile='lora',
+                 startup_restore_needed=True, preference_pending=False)
+    before, fix = deepcopy(app.cfg), app.gps.snapshot()
+    text = ' '.join(screen_text(app, drawn).split())
+    assert 'Host now Paused' in text and 'Remembered cap LoRa Cap' in text
+    assert 'Continue without cap' in text and 'USB GPS remain available' in text
+    press(app, 'DOWN')
+    assert page.hints(app)[0] == ('OK', 'Continue')
+    press(app, 'ENTER')
+    assert isinstance(app.screen, Home) and not requests
+    assert app._cap_startup_reason == cap_startup.CONFIRM_FITTED
+    assert app.cfg == before and app.gps.snapshot() == fix
+    app.shutdown()
+
+
+@pytest.mark.parametrize('extra', [dict(runtime_profile='scout'), dict(runtime_pending=True),
+                                  dict(preference_pending=True), dict(startup_restore_needed=False)])
+def test_continue_without_cap_is_absent_for_active_or_uncertain_owner(tmp_path, drawn, extra):
+    from quartermaster.system import cap_startup
+    app, page, state, reads, requests = setup(tmp_path)
+    app._cap_startup_reason = cap_startup.CONFIRM_FITTED
+    state.update(runtime_profile=None, preference_enabled=True, remembered_profile='lora',
+                 startup_restore_needed=True, preference_pending=False)
+    state.update(extra)
+    assert 'Continue without cap' not in screen_text(app, drawn)
+    assert page.choices(app, state) == page.CHOICES and not requests
+    app.shutdown()
+
+
+def test_continue_rechecks_owner_before_returning_home(tmp_path):
+    from quartermaster.system import cap_startup
+    app, page, state, reads, requests = setup(tmp_path)
+    app._cap_startup_reason = cap_startup.CONFIRM_FITTED
+    state.update(runtime_profile=None, preference_enabled=True, startup_restore_needed=True)
+    page.index = 2
+    state['runtime_profile'] = 'lora'
+    page.handle(Key('ENTER'), app)
+    assert app.screen is page and 'Header state changed' in app.toast_text
+    assert not requests
+    app.shutdown()
+
+
+@pytest.mark.parametrize('target', ['scout', 'lora'])
+def test_handoff_frame_is_visible_without_hardware_or_screen_calls(tmp_path, monkeypatch, drawn, target):
+    from quartermaster.ui import gfx
+    app = make_app(tmp_path)
+    before = deepcopy(app.cfg)
+    monkeypatch.setattr(app, 'compose', lambda: pytest.fail('Closed screen state must not be sampled'))
+    monkeypatch.setattr(app.display, 'show', lambda *_: pytest.fail('The caller owns the framebuffer'))
+    drawn.clear()
+    image = app.cap_handoff_frame(target)
+    image.save(tmp_path / ('cap-handoff-' + target + '.png'))
+    assert image.size == (gfx.W, gfx.H)
+    text = ' '.join(drawn)
+    assert 'Switching to ' + cap_switch.NAMES[target] in text
+    assert 'No system reboot is needed' in text and 'Please wait' in text
+    assert app.cfg == before
+    with pytest.raises(ValueError):
+        app.cap_handoff_frame('usb')
+    app.shutdown()

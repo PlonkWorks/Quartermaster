@@ -13,7 +13,7 @@ from quartermaster.ui.gfx import (AMBER, BAND_COLOR, BG, CONTENT_BOTTOM, CYAN, F
                                   MUTED, SURFACE, TEXT, W, font)
 from quartermaster.ui.screens.base import TOP, Screen, plural
 from quartermaster.ui.screens.nodes import board_name, channels_text, default_name, link_text, old_firmware
-from quartermaster.ui.screens.wardrive import gps_help, gps_text, quiet_usb_estimate
+from quartermaster.ui.screens.wardrive import gps_help, gps_text, header_gps_paused, quiet_usb_estimate
 
 
 class Hardware(Screen):
@@ -33,7 +33,11 @@ class Hardware(Screen):
         return radio
 
     def hints(self, app):
-        hints = [("OK", ui_message("Choose"))] if self.selectable_radio(app) is not None else []
+        cards = self.cards(app)
+        card = cards[min(self.top, len(cards) - 1)] if cards else {}
+        hints = [("OK", ui_message("Choose"))] if card.get('radio') is not None else []
+        if card.get('switch_cap'):
+            hints = [("OK", ui_message("Switch cap"))]
         if sky_ready(app)[0]:
             hints.append(("A", ui_message("Aircraft")))
         return hints + [("F/X", ui_message("Scroll")), ("Esc", ui_message("Back"))]
@@ -161,6 +165,11 @@ class Hardware(Screen):
         if card is not None:
             cards.append(card)
         cards.extend(self.power_cards(app, guard))
+        remembered = getattr(app, '_cap_remembered_profile', None)
+        if getattr(app, '_cap_startup_reason', '') and remembered in ('scout', 'lora'):
+            from quartermaster.ui.cap_switch import NAMES
+            cards.append(dict(tag='CAP', color=GOLD, title=ui_message("Remembered cap: %s") % NAMES[remembered],
+                              detail=ui_message("Header paused. OK: Switch cap"), right='', switch_cap=True))
         from quartermaster.ui.scout_gpio import hardware_card
         scout = hardware_card(app)
         if scout is not None:
@@ -187,6 +196,8 @@ class Hardware(Screen):
             title, detail = source, gps_text(fix) if fix.get("valid") else ui_message("No fix yet. It needs a view of the sky.")
         elif plugged:
             title, detail = plugged[0]["label"] + ui_message(" found"), ui_message("Waiting for it to send a position.")
+        elif header_gps_paused(app):
+            title, detail = ui_message("Header GPS is paused"), gps_help(app)
         else:
             title, detail = ui_message("No GPS found"), gps_help(app)
         cards.append({"tag": "GPS", "color": GREEN if fix.get("valid") else AMBER, "title": title, "detail": detail,
@@ -576,6 +587,11 @@ class Hardware(Screen):
             self.top = max(0, min(len(self.cards(app)) - 1, self.top + (1 if key == "DOWN" else -1)))
             return True
         if key.name in ("ENTER", "SPACE") and not key.repeat:
+            cards = self.cards(app)
+            if cards and cards[min(self.top, len(cards) - 1)].get('switch_cap'):
+                from quartermaster.ui.cap_switch import CapSwitch
+                app.push(CapSwitch(getattr(app, '_cap_remembered_profile', None)))
+                return True
             radio = self.selectable_radio(app)
             if radio is not None:
                 from quartermaster.ui.screens.radio_assignments import choose_radio

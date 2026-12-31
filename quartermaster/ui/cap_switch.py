@@ -37,8 +37,22 @@ class CapSwitch(Screen, ListMixin):
     def hints(self, app):
         if getattr(app, "cardputer", False) is not True:
             return super().hints(app)
-        return [("OK", ui_message("Use this cap")), ("R", ui_message("Check")),
+        action = ui_message("Continue") if self.index == len(self.CHOICES) else ui_message("Use this cap")
+        return [("OK", action), ("R", ui_message("Check")),
                 ("F/X", ui_message("Choose")), ("Esc", ui_message("Back"))]
+
+    def inactive(self, app, status):
+        """Navigation cannot release a running or uncertain header owner."""
+        from quartermaster.system import cap_startup
+        return (cap_startup.expected_pause(getattr(app, '_cap_startup_reason', ''))
+                and status.get('startup_restore_needed') is True
+                and status.get('preference_enabled') is True
+                and status.get('runtime_profile') is None
+                and not status.get('runtime_pending') and not status.get('preference_pending')
+                and not (self.result and (self.result.get('blocked') or self.result.get('outcome_uncertain'))))
+
+    def choices(self, app, status):
+        return self.CHOICES + (('none',) if self.inactive(app, status) else ())
 
     def blocked(self, app, status):
         reason = busy_reason(app)
@@ -66,14 +80,24 @@ class CapSwitch(Screen, ListMixin):
     def handle(self, key, app):
         if getattr(app, "cardputer", False) is not True:
             return super().handle(key, app)
-        if self.move(key, len(self.CHOICES), len(self.CHOICES)):
+        if not key.repeat and key == 'ENTER' and self.index == len(self.CHOICES):
+            if self.inactive(app, self.status(app, refresh=True)):
+                app.home()
+                app.toast(ui_message("Header remains paused; remembered cap unchanged"), GOLD, 6)
+            else:
+                app.toast(ui_message("Header state changed. Check before continuing."), AMBER, 6)
+            return True
+        status = self.status(app)
+        choices = self.choices(app, status)
+        self.clamp(len(choices), len(choices))
+        if self.move(key, len(choices), len(choices)):
             return True
         if not key.repeat and key == "R":
             self.status(app, refresh=True)
             app.dirty = True
             return True
         if not key.repeat and key == "ENTER":
-            target = self.CHOICES[self.index]
+            target = choices[self.index]
             status = self.status(app, refresh=True)
             reason = self.blocked(app, status)
             if reason:
@@ -97,20 +121,26 @@ class CapSwitch(Screen, ListMixin):
         if getattr(app, "cardputer", False) is not True:
             return empty_state(c, "chip", ui_message("Cap switching unavailable"), ui_message("CardputerZero only"))
         status = self.status(app)
-        active = status.get("active_profile")
+        inactive = self.inactive(app, status)
+        active = None if inactive else status.get("active_profile")
         prepared = status.get("remembered_profile") if status.get("preference_enabled") else status.get("prepared_profile")
         selection_label = ui_message("Remembered cap") if status.get("preference_enabled") else ui_message("Next boot")
         for index, (label, profile) in enumerate(((ui_message("Host now"), active),
                                                 (selection_label, prepared))):
             y = TOP + index * 15
             c.text((10, y), label, font("ui", 10), MUTED)
-            c.text((110, y), NAMES.get(profile, ui_message("Not verified")), font("bold", 10),
+            label_value = ui_message("Paused") if index == 0 and inactive else NAMES.get(profile, ui_message("Not verified"))
+            c.text((110, y), label_value, font("bold", 10),
                    GOLD if index and status.get("pending") else TEXT, width=W - 120)
-        for index, target in enumerate(self.CHOICES):
-            y = TOP + 36 + index * 24
+        choices = self.choices(app, status)
+        self.clamp(len(choices), len(choices))
+        row_height = 19 if inactive else 24
+        for index, target in enumerate(choices):
+            y = TOP + 34 + index * row_height
             if self.index == index:
-                c.select(y - 2, 23)
-            c.text((12, y + 2), NAMES[target], font("bold", 12), TEXT)
+                c.select(y - 2, row_height - 1)
+            name = ui_message("Continue without cap") if target == 'none' else NAMES[target]
+            c.text((12, y + 2), name, font("bold", 11 if inactive else 12), TEXT)
             intended = status.get("intended_profile") or status.get("remembered_profile") or status.get("runtime_profile")
             badge = (ui_message("Unfinished") if target == intended and
                      (status.get("runtime_pending") or status.get("preference_pending")) else
@@ -125,6 +155,8 @@ class CapSwitch(Screen, ListMixin):
             color = AMBER if self.result.get("blocked") or self.result.get("transaction_pending") else GOLD
         elif reason:
             detail, color = reason, AMBER
+        elif inactive:
+            detail, color = ui_message("Header stays paused until Use this cap. USB radios and USB GPS remain available."), MUTED
         elif status.get("runtime_pending"):
             detail, color = status.get("runtime_reason") or ui_message("Activation was interrupted. Check the host status before retrying."), AMBER
         elif status.get("active_profile") in self.CHOICES:
@@ -134,4 +166,4 @@ class CapSwitch(Screen, ListMixin):
         else:
             detail, color = status.get("runtime_reason") or status.get("reason") or UNAVAILABLE, MUTED
         for index, line in enumerate(c.wrap(detail, W - 20, font("ui", 9))[:3]):
-            c.text((10, TOP + 91 + index * 12), line, font("ui", 9), color)
+            c.text((10, TOP + (94 if inactive else 91) + index * 12), line, font("ui", 9), color)

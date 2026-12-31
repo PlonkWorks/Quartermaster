@@ -105,6 +105,20 @@ class CapHandoffOwnerTests(unittest.TestCase):
         self.assertEqual(owner.passive_launcher_parent(self.paths), 442)
         trial.check_idle(self.paths)
 
+    def test_detached_owner_session_keeps_exact_parent_ancestry(self):
+        for monitor in (False, True):
+            self.make_chain('--remember', 'scout', monitor=monitor)
+            # setsid changes process-group/session identities, not PPid. sudo
+            # may keep its monitor; all ordinary ancestry and FD checks remain.
+            for pid in ((444, 445, 446) if monitor else (444, 445)):
+                path = self.paths.at(f'/proc/{pid}/stat')
+                prefix, tail = path.read_text().rsplit(') ', 1)
+                fields = tail.split()
+                fields[2:4] = ['444', '444']
+                path.write_text(prefix + ') ' + ' '.join(fields) + '\n')
+            self.assertEqual(owner.passive_launcher_parent(self.paths), 442)
+            trial.check_idle(self.paths)
+
     def test_restore_has_no_target_and_only_client_can_preserve_probe(self):
         for probe in (False, True):
             self.make_chain('--restore', probe=probe)

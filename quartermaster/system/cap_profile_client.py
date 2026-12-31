@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import stat
 import subprocess
+import tempfile
 import threading
 import time
 
@@ -27,6 +28,44 @@ ACTIVATE_TIMEOUT = 30
 UNAVAILABLE = ui_message('Cap profile check unavailable. No changes made.')
 UNCERTAIN = ui_message('Preparation outcome unknown. Check the profile before trying again.')
 ACTIVATION_UNCERTAIN = ui_message('Activation outcome unknown. Check the host status before trying again.')
+
+
+class _OwnerUncertain(Exception):
+    """The owner started, but its bounded reply could not be collected."""
+
+
+def _run(args, *, mutation=False, **kwargs):
+    """A timed-out owner keeps its lock and can finish; never terminate it.
+
+    An anonymous output file lets the fixed helper finish its small JSON reply
+    after the client has returned, without a closed pipe causing SIGPIPE. Only
+    bounded output is read. Read-only status retains the ordinary timeout path.
+    """
+    if not mutation:
+        return subprocess.run(args, **kwargs)
+    options = dict(kwargs)
+    timeout = options.pop('timeout')
+    options.pop('check', None)
+    options.pop('stdout', None)
+    with tempfile.TemporaryFile() as output:
+        process = subprocess.Popen(args, stdout=output, start_new_session=True, **options)
+        try:
+            process.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            # Reap naturally if this process stays alive. An immediate app exec
+            # still leaves the privileged owner alive with its unchanged locks.
+            try:
+                threading.Thread(target=process.wait, daemon=True, name='cap-owner-wait').start()
+            except RuntimeError:
+                pass  # Failure to start a reaper is not permission to kill the owner.
+            raise
+        except OSError as exc:
+            raise _OwnerUncertain() from exc
+        try:
+            output.seek(0)
+            return subprocess.CompletedProcess(args, process.returncode, output.read(16385))
+        except OSError as exc:
+            raise _OwnerUncertain() from exc
 
 
 def failure(reason=UNAVAILABLE, code='client_unavailable'):
@@ -146,7 +185,7 @@ def invoke(target=None, *, action='activate'):
     args += ['--restore'] if action == 'restore' else ['--status'] if target is None else ['--' + action, target]
     env = {'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'LANG': 'C.UTF-8'}
     try:
-        run = subprocess.run(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+        run = _run(args, mutation=mutation, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                              stderr=subprocess.DEVNULL, timeout=CHECK_TIMEOUT if not mutation else
                              ACTIVATE_TIMEOUT if action in ('activate', 'remember', 'restore') else SELECT_TIMEOUT,
                              env=env, close_fds=True, check=False)
@@ -166,6 +205,8 @@ def invoke(target=None, *, action='activate'):
             return unknown('helper_timeout')
         return failure(ui_message('Cap helper timed out. Check the profile before trying again.'), 'helper_timeout')
     except (ValueError, TypeError):
+        return unknown()
+    except _OwnerUncertain:
         return unknown()
     except OSError:
         return returned(failure(ui_message('Cap helper unavailable. Administrator setup may be needed.'), 'helper_unavailable'))

@@ -25,7 +25,7 @@ def test_fixed_helper_arguments_environment_and_timeout(monkeypatch, target):
     def run(args, **kwargs):
         calls.append((args, kwargs))
         return SimpleNamespace(returncode=0, stdout=json.dumps(ready()).encode())
-    monkeypatch.setattr(client.subprocess, 'run', run)
+    monkeypatch.setattr(client, '_run', run)
     assert client.invoke(target)['can_prepare']
     args, kwargs = calls[0]
     assert args == ['/usr/bin/sudo', '-n', '/usr/bin/python3', '-I', '-B', str(client.HELPER)] + (
@@ -38,7 +38,7 @@ def test_fixed_helper_arguments_environment_and_timeout(monkeypatch, target):
 
 @pytest.mark.parametrize('target', ['--reboot', '../scout', '', 'lora; reboot', object()])
 def test_invalid_action_cannot_run_a_command(monkeypatch, target):
-    monkeypatch.setattr(client.subprocess, 'run', lambda *a, **k: pytest.fail('No process expected'))
+    monkeypatch.setattr(client, '_run', lambda *a, **k: pytest.fail('No process expected'))
     assert client.invoke(target)['blocked']
 
 
@@ -53,7 +53,7 @@ def test_helper_failure_is_bounded_and_never_reports_ready(monkeypatch, kind):
         return SimpleNamespace(returncode=1 if kind == 'failure' else 0,
             stdout=b'private process details' if kind == 'invalid' else b'x' * 16385 if kind == 'oversize'
             else json.dumps(ready()).encode())
-    monkeypatch.setattr(client.subprocess, 'run', run)
+    monkeypatch.setattr(client, '_run', run)
     value = client.invoke()
     assert value['blocked'] and not value['ready'] and not value['can_prepare']
     assert 'private process details' not in value['reason']
@@ -181,7 +181,7 @@ def test_lora_request_survives_an_uncertain_helper_outcome(monkeypatch, kind):
             stdout=b'not JSON' if kind == 'invalid' else b'{}' if kind == 'shape' else
             b'x' * 16385 if kind == 'oversize' else json.dumps(ready()).encode())
 
-    monkeypatch.setattr(client.subprocess, 'run', run)
+    monkeypatch.setattr(client, '_run', run)
     result = client.invoke('lora')
     assert result['requested_profile'] == 'lora'
     assert result['outcome_uncertain'] and result['blocked'] and not result['ready']
@@ -195,7 +195,7 @@ def test_refused_selection_preserves_target_and_owner_reason(monkeypatch):
     monkeypatch.setattr(client, 'trusted_file', lambda _: True)
     refused = dict(client.failure('GPS device is in use (PID 321)', 'selection_blocked'),
                    requested_profile='scout')
-    monkeypatch.setattr(client.subprocess, 'run', lambda *a, **k:
+    monkeypatch.setattr(client, '_run', lambda *a, **k:
                         SimpleNamespace(returncode=1, stdout=json.dumps(refused).encode()))
     result = client.invoke('lora')
     assert result['requested_profile'] == 'lora', 'The actual fixed command owns the request target'
@@ -205,7 +205,7 @@ def test_refused_selection_preserves_target_and_owner_reason(monkeypatch):
 
 def test_selection_target_survives_failure_before_helper_start(monkeypatch):
     monkeypatch.setattr(client, 'trusted_file', lambda _: False)
-    monkeypatch.setattr(client.subprocess, 'run', lambda *a, **k: pytest.fail('Untrusted helper must not run'))
+    monkeypatch.setattr(client, '_run', lambda *a, **k: pytest.fail('Untrusted helper must not run'))
     result = client.invoke('lora')
     assert result['requested_profile'] == 'lora'
     assert 'No changes made' in result['reason'] and not result.get('outcome_uncertain')
@@ -239,7 +239,7 @@ def test_mutation_without_usable_reason_has_uncertain_outcome(monkeypatch, reaso
         reply.pop('reason')
     else:
         reply['reason'] = reason
-    monkeypatch.setattr(client.subprocess, 'run', lambda *a, **k:
+    monkeypatch.setattr(client, '_run', lambda *a, **k:
                         SimpleNamespace(returncode=1 if blocked else 0, stdout=json.dumps(reply).encode()))
     result = client.invoke('lora', action=action)
     assert result['requested_profile'] == 'lora' and result['outcome_uncertain']
@@ -310,7 +310,7 @@ def test_runtime_refusal_never_falls_back_to_boot_preparation(monkeypatch):
         calls.append(args)
         return SimpleNamespace(returncode=1, stdout=json.dumps(refused).encode())
 
-    monkeypatch.setattr(client.subprocess, 'run', run)
+    monkeypatch.setattr(client, '_run', run)
     result = client.invoke('lora')
     assert result['blocked'] and result['requested_action'] == 'activate'
     assert len(calls) == 1 and calls[0][-2:] == ['--activate', 'lora']
@@ -320,7 +320,7 @@ def test_runtime_refusal_never_falls_back_to_boot_preparation(monkeypatch):
 def test_legacy_boot_preparation_requires_its_explicit_action(monkeypatch):
     calls = []
     monkeypatch.setattr(client, 'trusted_file', lambda _: True)
-    monkeypatch.setattr(client.subprocess, 'run', lambda args, **kwargs:
+    monkeypatch.setattr(client, '_run', lambda args, **kwargs:
                         calls.append(args) or SimpleNamespace(returncode=0, stdout=json.dumps(ready()).encode()))
     assert client.invoke('lora', action='select')['requested_action'] == 'select'
     assert calls[0][-2:] == ['--select', 'lora']
@@ -341,7 +341,7 @@ def test_restore_has_fixed_targetless_handoff_and_preserves_probe(monkeypatch, p
 def test_remember_and_restore_use_only_fixed_helper_commands(monkeypatch):
     calls = []
     monkeypatch.setattr(client, 'trusted_file', lambda _: True)
-    monkeypatch.setattr(client.subprocess, 'run', lambda args, **kwargs:
+    monkeypatch.setattr(client, '_run', lambda args, **kwargs:
                         calls.append((args, kwargs['timeout'])) or
                         SimpleNamespace(returncode=0, stdout=json.dumps(ready()).encode()))
     assert client.invoke('lora', action='remember')['requested_profile'] == 'lora'
