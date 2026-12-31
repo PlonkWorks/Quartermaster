@@ -3,3 +3,7 @@ __pycache__/
 build/
 .pytest_cache/
 tests/vendor/
+
+# SDD / superpowers process docs — never into the public tree
+docs/superpowers/
+.superpowers/
