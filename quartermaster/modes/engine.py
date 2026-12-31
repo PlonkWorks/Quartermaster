@@ -4,6 +4,7 @@ from bisect import bisect_right
 from collections import deque
 import csv
 import errno
+import gc
 import functools
 import os
 from pathlib import Path
@@ -116,6 +117,17 @@ def _second(second):
 
 def _utc(epoch):
     return _second(int(epoch)) if epoch and epoch >= wigle.MIN_EPOCH else ""
+
+
+def _settle_heap():
+    """Keep long-lived records out of later full garbage collections.
+
+    Device records hold no reference cycles, so reference counting alone frees them. A full collection still
+    walks every one of them with all threads stopped, and brings back each page that was swapped out. Only
+    objects made since the last call are examined here; survivors are then set aside until the next drive starts.
+    """
+    gc.collect()
+    gc.freeze()
 
 
 def _summary_row(d, tracker):
@@ -465,6 +477,7 @@ class Wardrive:
         return writer.path if writer is not None else unlocated.summary_path(self._local_log) if self._local_log else None
 
     def start(self):
+        gc.unfreeze()  # what an earlier drive set aside; not at its stop, where a full collection would slow the save
         if self.state == "running":
             return
         with _ble_stopping_lock:
@@ -1116,6 +1129,7 @@ class Wardrive:
         idle = gps_epoch(self.gps.snapshot(), self.clock()) - EXTREME_IDLE_SECONDS
         self._flush_extremes(idle)
         self._trim_tracked()
+        _settle_heap()
 
     def _trim_tracked(self):
         """Move rich records to disk under pressure, even when dense arrivals are recent.
@@ -1132,7 +1146,9 @@ class Wardrive:
                 not self._saving.acquire(blocking=False):
             return
         try:
-            target = max(0, limit - limit // 5)
+            # A small step below the limit: the same records retire over a drive, but no
+            # single sweep has to write thousands of them before the next scan can start.
+            target = max(0, limit - min(MEMORY_BATCH, limit // 5))
             while len(self.tracker.devices) > target:
                 with self._lock:
                     if self.state != "running" or self._holding:
