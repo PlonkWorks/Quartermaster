@@ -173,11 +173,11 @@ One stick has one reader. During a wardrive that listens for aircraft, the viewe
 
 ## Listen
 
-**Radio > Listen** plays one frequency through the speaker with an RTL-SDR stick. Listen is receive only: it never transmits. What you may listen to, record or pass on differs by country, and the first time you open Listen it says so and asks you to continue.
+**Radio > Listen** plays one frequency through the speaker with an RTL-SDR or HackRF receiver. Start with [receiver selection and FM/AM compatibility](listen-receivers.md) for the receiver, HF input and AM broadcast instructions. Listen is receive only: it never transmits. What you may listen to, record or pass on differs by country, and the first time you open Listen it says so and asks you to continue.
 
 1. Press **A** on the menu for **Radio**, move to **Listen** and press **OK**. It starts playing where you left it, the first time on FM radio.
-2. Press **P** for the presets: FM radio, Airband, Air emergency (121.5 MHz), Marine VHF and 2 m ham radio everywhere, Weather radio and FRS and GMRS in the United States and Canada, PMR446 in Europe. The list follows the country in Settings.
-3. Press **Z** and **C** to tune. In a preset with channels they go to the next channel, and around at the end. The frequency changes on the screen at once, and the stick follows about a second after you stop pressing. Type a number to tune straight to a frequency in MHz, from 24 to 1766. A typed frequency takes the preset it lies in, so the arrows keep stepping the way that band is spaced.
+2. Press **P** for the presets: FM radio, AM broadcast where the selected receiver and input support it, Airband, Air emergency (121.5 MHz), Marine VHF and 2 m ham radio everywhere, Weather radio and FRS and GMRS in the United States and Canada, PMR446 in Europe. The list follows the country in Settings.
+3. Press **Z** and **C** to tune. In a preset with channels they go to the next channel, and around at the end. The frequency changes on the screen at once, and the receiver follows about a second after you stop pressing. Type a number to tune straight to a frequency in MHz within the selected receiver and input's supported range. A typed frequency takes the preset it lies in, so the arrows keep stepping the way that band is spaced.
 4. Press **F** and **X** to set the squelch from off to 9. Under the squelch the speaker is silent. The bar shows the level and a mark on it shows the squelch. FM radio has no squelch.
 5. Press **R** to record what you hear, and **R** again to save it. **L** lists the recordings, and **D** there deletes one. The one still being recorded is marked and stays until you stop it.
 6. Press **OK** to stop and to start again. **O** lists every command, with **Mode** (AM, FM or FM radio), **Step**, **Gain** and **Volume** among them. **M**, **S**, **G** and **V** are the same commands as keys.
@@ -229,8 +229,9 @@ per-launch selection without replacing system libraries. Build and linkage check
 Listen stops with a specific error if the tool explicitly rejects the requested frequency or sample
 rate. Samples from that failed setup are not treated as successful reception. A recording already
 in progress is finalized when the rejection is detected. A startup PLL or gain advisory on its own is
-not the same as a rejected tuning request. AM remains limited to the advertised tuning range; it does
-not imply support for ordinary low-frequency AM broadcast on every receiver.
+not the same as a rejected tuning request. Airband and AM broadcast remain limited to the selected
+receiver and input's supported range. Blog V3 direct sampling, V4/V4L tuner support and HackRF ranges
+have different requirements; see the [FM/AM receiver table](listen-receivers.md#am-broadcast-and-airband).
 
 Before requesting a driver update, retain the exact receiver model, Quartermaster and image versions,
 the Stick check result and the listening frequency/mode. These read-only Linux commands collect package
