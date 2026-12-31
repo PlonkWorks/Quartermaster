@@ -157,6 +157,9 @@ def machine(tmp_path, monkeypatch):
                         'python3\t3.13.0\tarm64\tinstall ok installed\t\n'
                         'sudo\t1.9.16\tarm64\tinstall ok installed\t\n').encode()
         if args[:2] == ['/usr/bin/dpkg', '--compare-versions']:
+            if args[3] == 'gt':
+                newer = [tuple(map(int, value.split('.'))) for value in (args[2], args[4])]
+                return (0 if newer[0] > newer[1] else 1), b''
             return (0 if args[2] != args[4] else 1), b''
         if args[:2] == ['/usr/bin/dpkg-deb', '--field']:
             return 0, ('Package: ' + package + '\nVersion: 1.1.0\nArchitecture: all\nInstalled-Size: 1\n'
@@ -791,12 +794,60 @@ def test_resume_refuses_changed_bytes_and_a_running_app(interrupted):
 def test_resume_gives_up_after_three_failed_starts(interrupted):
     interrupted.fail_install = True
     for _ in range(3):
+        assert 'Restart the Pi' in install(interrupted).outcome()['reason']
         with pytest.raises(updater.Refused):
             updater.resume(interrupted.root, interrupted.run)
-    assert installs(interrupted) == 3
-    with pytest.raises(updater.Refused, match='by hand'):
-        updater.resume(interrupted.root, interrupted.run)
     assert installs(interrupted) == 3 and not interrupted.marker.exists()
+    value = install(interrupted).outcome()
+    assert not value['success'] and 'by hand' in value['reason'] and 'Restart' not in value['reason']
+
+
+@pytest.mark.parametrize('version,state', [('1.2.0', 'install ok installed'), ('1.2.0', 'install ok half-configured'),
+                                           ('1.2.0', 'hold ok installed'), ('0.9.0', 'install ok installed')])
+def test_resume_never_replaces_a_version_installed_by_hand_since(interrupted, version, state):
+    interrupted.version, interrupted.state = version, state
+    assert 'Nothing was changed' in updater.resume(interrupted.root, interrupted.run)
+    assert installs(interrupted) == 0 and interrupted.version == version and not interrupted.marker.exists()
+
+
+def test_a_new_marker_never_replays_an_older_journal(interrupted, monkeypatch):
+    # The package was repaired by hand, then power failed between the next update's marker and its journal.
+    interrupted.version, interrupted.state = '1.0.0', 'install ok installed'
+    older, publish = interrupted.journal.read_bytes(), updater.publish
+    def cut(path, value):
+        if path.name == 'journal.json':
+            raise updater.Refused('Synthetic power cut')
+        publish(path, value)
+    monkeypatch.setattr(updater, 'publish', cut)
+    assert not install(interrupted).outcome()['success']
+    monkeypatch.setattr(updater, 'publish', publish)
+    assert interrupted.marker.exists() and interrupted.journal.read_bytes() == older
+    assert 'No unfinished' in updater.resume(interrupted.root, interrupted.run)
+    assert installs(interrupted) == 0 and not interrupted.marker.exists()
+
+
+def test_every_installation_refuses_a_downgrade(interrupted):
+    interrupted.version = '1.0.0'
+    updater_run = interrupted.run
+    def repaired(args, **kwargs):
+        result = updater_run(args, **kwargs)
+        if '--force-confold' in args:
+            interrupted.state = 'install ok installed'
+        return result
+    updater.resume(interrupted.root, repaired)
+    assert all('--refuse-downgrade' in args for args in interrupted.calls if '--force-confold' in args)
+    assert installs(interrupted) == 1
+
+
+def test_the_helper_replaces_the_callers_umask_and_limits(monkeypatch):
+    limits, before = {}, os.umask(0o077)
+    try:
+        monkeypatch.setattr(updater.resource, 'setrlimit', lambda name, value: limits.update({name: value}))
+        updater.own_limits()
+        assert os.umask(0o022) == 0o022
+    finally:
+        os.umask(before)
+    assert limits[updater.resource.RLIMIT_FSIZE] == (updater.resource.RLIM_INFINITY,) * 2
 
 
 def test_slow_installation_is_not_failed_by_the_preparation_budget(machine, monkeypatch):

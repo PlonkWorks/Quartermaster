@@ -13,6 +13,7 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import re
+import resource
 import selectors
 import shutil
 import signal
@@ -743,18 +744,27 @@ def resume(root=Path('/'), run=command):
     with ExitStack() as locks:
         locks.enter_context(lock(state / 'lock', create=True))
         locks.enter_context(lock(root / 'var/lib/dpkg/lock-frontend'))
-        tried = json.loads(read(marker), object_pairs_hook=unique).get('attempts')
-        require(type(tried) is int and tried >= 0, 'The earlier update record is not recognized.')
-        if not os.path.lexists(state / 'journal.json') or (record := journal(state / 'journal.json'))['phase'] == 'completed':
-            marker.unlink()  # Power failed before the installation began or after it was recorded.
+        wanted = json.loads(read(marker), object_pairs_hook=unique)
+        require(type(wanted) is dict and set(wanted) == {'attempts', 'transaction'} and type(wanted['attempts']) is int
+                and 0 <= wanted['attempts'] < RESUME_ATTEMPTS, 'The earlier update record is not recognized.')
+        record = journal(state / 'journal.json') if os.path.lexists(state / 'journal.json') else None
+        if record is None or record['phase'] == 'completed' or record['transaction'] != wanted['transaction']:
+            marker.unlink()  # Power failed before this installation began or after it was recorded.
             return 'No unfinished update remains.'
-        if tried >= RESUME_ATTEMPTS:
+        package, target = record['package'], record['version']
+        rows = packages(run)
+        # Someone may have installed another version by hand since. Never replace that choice.
+        if (any(row[0] and compare(row[0], 'gt', target, run) for row in rows.get(package, [])) or
+                any(row[0] not in (target, record['previous_version']) for row in installed(rows, package))):
             marker.unlink()
-            raise Refused('The interrupted update could not be finished. Install the package by hand.')
+            return 'Another version was installed after the interrupted update. Nothing was changed.'
+        # Counted before any other check, and the last attempt leaves no marker, so the app can then ask for a manual install.
+        if wanted['attempts'] + 1 < RESUME_ATTEMPTS:
+            publish(marker, dict(wanted, attempts=wanted['attempts'] + 1))
+        else:
+            marker.unlink()
         owner_locks(root, locks)
         active_users(root)
-        publish(marker, {'attempts': tried + 1})
-        package, target = record['package'], record['version']
         stage = cache / record['transaction']
         archive = stage / (package + '_' + target + '_all.deb')
         def finished():
@@ -764,14 +774,14 @@ def resume(root=Path('/'), run=command):
             require(hashlib.sha256(read(archive, maximum=256 << 20)).hexdigest() == record['sha256'],
                     'The retained update package has changed. Install the package by hand.')
             saved = protected(root)
-            code, _ = run(['/usr/bin/dpkg', '--force-confold', '--install', str(archive)],
+            code, _ = run(['/usr/bin/dpkg', '--force-confold', '--refuse-downgrade', '--install', str(archive)],
                           timeout=INSTALL_SECONDS, frontend_locked=True)
             require(code == 0 and finished(), 'The interrupted update did not complete.')
             # dpkg also respects an administrator who removed the package's permission file.
             require(protected(root) in (saved, expected_protection(root, record['platform'], saved)),
                     'A protected file changed during installation; review it before restarting.')
         publish(state / 'journal.json', dict(record, phase='completed'))
-        marker.unlink()
+        marker.unlink(missing_ok=True)
         archive.unlink(missing_ok=True)
         if stage.is_dir():
             stage.rmdir()
@@ -826,8 +836,9 @@ class Installer:
                     # A package manager may have repaired the interrupted package since.
                     rows = installed(packages(self.run), self.package)
                     require(len(rows) == 1 and rows[0][2] == 'install ok installed', 'An earlier update did not finish. ' +
-                            ('Restart the Pi to finish it, then check again.' if self.platform == 'pi' else
-                             'Reinstall Quartermaster from the AppStore, then check again.'))
+                            ('Reinstall Quartermaster from the AppStore, then check again.' if self.platform != 'pi' else
+                             'Restart the Pi to finish it, then check again.' if os.path.lexists(state / 'resume') else
+                             'Install the Pi package by hand, then check again.'))
                 self.previous_uncertain = False
             before = self.configured()
             require(before[2] == 'install ok installed', 'This package is held; review that choice in the system package manager.')
@@ -875,9 +886,9 @@ class Installer:
                               previous_version=before[0], version=self.target, sha256=offer['sha256'], phase='installing')
                 self.started = True
                 if self.platform == 'pi':  # Only the DIY package has the system-start unit that reads this.
-                    publish(state / 'resume', {'attempts': 0})
+                    publish(state / 'resume', {'attempts': 0, 'transaction': transaction})
                 publish(state / 'journal.json', record)
-                code, _ = self.install(['/usr/bin/dpkg', '--force-confold', '--install', str(package_path)],
+                code, _ = self.install(['/usr/bin/dpkg', '--force-confold', '--refuse-downgrade', '--install', str(package_path)],
                                        timeout=INSTALL_SECONDS, frontend_locked=True)
                 self.deadline = time.monotonic() + 60  # For the final checks of a slow but finished installation.
                 require(code == 0, 'The package installation did not complete. Review the retained update journal.')
@@ -910,6 +921,13 @@ class Installer:
                         reason=str(exc)[:220] or 'The update could not be completed.')
 
 
+def own_limits():
+    """The caller's umask and limits can pass through sudo and must not make the installation fail."""
+    os.umask(0o022)
+    for limit in (resource.RLIMIT_FSIZE, resource.RLIMIT_CPU, resource.RLIMIT_AS):
+        resource.setrlimit(limit, (resource.RLIM_INFINITY, resource.RLIM_INFINITY))
+
+
 def interruptible():
     def interrupted(*_):
         raise Refused('Update interrupted. Check the installed package and retained journal.')
@@ -921,6 +939,7 @@ def resume_main():
     interruptible()
     try:
         require(os.geteuid() == 0 and Path(__file__).absolute() == Path(HELPER), 'Use the installed administrator update helper.')
+        own_limits()
         print(resume())
         return 0
     except (Refused, OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError) as exc:
@@ -941,6 +960,7 @@ def main(argv=None):
     interruptible()
     try:
         require(os.geteuid() == 0 and Path(__file__).absolute() == Path(HELPER), 'Use the installed administrator update helper.')
+        own_limits()
         root = Path(ROOTS[args.platform])
         trusted_release_tree(root)
         sys.path.insert(0, str(root))
