@@ -106,8 +106,44 @@ def test_the_boot_partition_template_selects_its_hat(profile):
     for other in boot_config.PROFILES:
         assert other in text
     lines = text.splitlines()
-    assert lines[-1] == "display=" + profile and all(line.startswith("#") for line in lines[:-1])
+    assert lines[-1] == "display=" + profile and all(line.startswith("#") or line == "country=" for line in lines[:-1])
     assert "display=" not in "".join(lines[:-1]).replace("after display= on the last line", "")
+
+
+@pytest.mark.parametrize("text, country", [("display=st7735-128\n", ""), ("country=\ndisplay=st7735-128\n", ""),
+    ("country=us\r\n", "US"), ("# country=US\n", ""), ('Country : "de"  # home\n', "DE"), ("country=US\ncountry=CA\n", "CA")])
+def test_the_boot_file_country_is_optional(text, country):
+    assert boot_config.parse_country(text) == country
+
+
+@pytest.mark.parametrize("bad", ["USA", "00", "U", "US; reboot", "$(id)"])
+def test_an_invalid_boot_file_country_never_reaches_raspi_config(bad, tmp_path):
+    boot, cmdline = tmp_path / "quartermaster.txt", tmp_path / "cmdline.txt"
+    boot.write_text("country=%s\n" % bad)
+    cmdline.write_text("root=x\n")
+    said = boot_config.apply_country(str(boot), str(cmdline), run=lambda *a, **k: pytest.fail("ran raspi-config"))
+    assert "keeping the current Wi-Fi country" in said
+
+
+def test_the_boot_file_country_is_set_once_and_only_when_asked(tmp_path):
+    boot, cmdline, calls = tmp_path / "quartermaster.txt", tmp_path / "cmdline.txt", []
+
+    def run(command, **_):
+        calls.append(command)
+        cmdline.write_text("root=x cfg80211.ieee80211_regdom=%s\n" % command[-1])
+        return subprocess.CompletedProcess(command, 0)
+
+    cmdline.write_text("root=x cfg80211.ieee80211_regdom=GB\n")
+    assert boot_config.apply_country(str(boot), str(cmdline), run).startswith("could not set")
+    boot.write_text((IMAGE / "quartermaster.txt").read_text())
+    assert boot_config.apply_country(str(boot), str(cmdline), run) == "" and not calls
+    boot.write_text("country=us\n")
+    assert boot_config.apply_country(str(boot), str(cmdline), run) == "Wi-Fi country set to US"
+    assert calls == [["raspi-config", "nonint", "do_wifi_country", "US"]]
+    assert boot_config.apply_country(str(boot), str(cmdline), run) == "Wi-Fi country is US" and len(calls) == 1
+    boot.write_text("country=ZZ\n")
+    refused = boot_config.apply_country(str(boot), str(cmdline), lambda c, **_: subprocess.CompletedProcess(c, 1))
+    assert refused == "raspi-config refused the Wi-Fi country ZZ"
 
 
 def test_the_boot_config_unit_runs_before_the_app_and_points_at_the_installed_script():
