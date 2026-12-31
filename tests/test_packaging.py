@@ -171,6 +171,7 @@ def test_the_package_passes_the_store_checks(tmp_path):
     assert "adduser" in depends.strip().split(", ")
     for package in ("firmware-realtek", "firmware-mediatek", "firmware-atheros"):
         assert package + " | gh0st-wifi" in depends.strip().split(", ")
+    assert "wireless-regdb" not in depends  # AppStore installs run plain dpkg, so its dependencies stay as they are.
     assert not any(pkg in depends for pkg in ("luma.lcd", "gpiozero", "rpi-lgpio", "rpi.gpio", "python3-lgpio"))
     unpacked = tmp_path / "unpacked"
     subprocess.run(["dpkg-deb", "-x", str(deb), str(unpacked)], check=True)

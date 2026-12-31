@@ -18,7 +18,7 @@ hat='' deb='' base='' out=$here/build/images grow_mb=1536
 service_id=59999
 service_user=_quartermaster
 groups_wanted=(input dialout gpio spi bluetooth netdev plugdev audio quartermaster-radio)
-units=(quartermaster-radio.socket quartermaster-boot-config.service "quartermaster@$service_user.service"
+units=(quartermaster-radio.socket quartermaster-update-resume.service quartermaster-boot-config.service "quartermaster@$service_user.service"
        quartermaster-first-login.service quartermaster-ssh-keys.service quartermaster-logs.path)
 login_user=pi login_password=pi login_id=1000 host_name=quartermaster
 login_groups=(adm dialout cdrom audio users sudo video games plugdev input gpio spi i2c netdev render
@@ -402,6 +402,18 @@ for index in "$mnt"/lib/modules/*/modules.dep; do
         grep -o 'default_state=[0-9]*' | tail -n 1)" default_state=1
 done
 check "a kernel was checked for the radio switch" "$([ "$kernels" -gt 0 ] && echo yes || echo no)" yes
+# A tri-band adapter needs its driver in every kernel, its firmware and the country rules. Fail the build without them.
+for index in "$mnt"/lib/modules/*/modules.dep; do
+    kernel=$(basename "$(dirname "$index")")
+    for driver in mt7921u mt7925u; do
+        check "$driver driver with $kernel" "$(in_chroot modinfo -k "$kernel" -F name "$driver" 2>/dev/null || true)" "$driver"
+    done
+done
+for file in mediatek/WIFI_RAM_CODE_MT7961_1.bin mediatek/WIFI_MT7961_patch_mcu_1_2_hdr.bin \
+            mediatek/mt7925/WIFI_RAM_CODE_MT7925_1_1.bin mediatek/mt7925/WIFI_MT7925_PATCH_MCU_1_1_hdr.bin \
+            regulatory.db regulatory.db.p7s; do
+    check "firmware file $file" "$(in_chroot test -s "/lib/firmware/$file" && echo yes || echo no)" yes
+done
 check "NetworkManager has Wi-Fi switched on" "$(grep -s '^WirelessEnabled=' \
     "$mnt/var/lib/NetworkManager/NetworkManager.state" | grep -v '=true$' | tr '\n' ' ')" ""
 check "the image sets no Wi-Fi country" "$(grep -c 'cfg80211\.ieee80211_regdom=' "$mnt/boot/firmware/cmdline.txt")" 0

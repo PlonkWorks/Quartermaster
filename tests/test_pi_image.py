@@ -106,8 +106,44 @@ def test_the_boot_partition_template_selects_its_hat(profile):
     for other in boot_config.PROFILES:
         assert other in text
     lines = text.splitlines()
-    assert lines[-1] == "display=" + profile and all(line.startswith("#") for line in lines[:-1])
+    assert lines[-1] == "display=" + profile and all(line.startswith("#") or line == "country=" for line in lines[:-1])
     assert "display=" not in "".join(lines[:-1]).replace("after display= on the last line", "")
+
+
+@pytest.mark.parametrize("text, country", [("display=st7735-128\n", ""), ("country=\ndisplay=st7735-128\n", ""),
+    ("country=us\r\n", "US"), ("# country=US\n", ""), ('Country : "de"  # home\n', "DE"), ("country=US\ncountry=CA\n", "CA")])
+def test_the_boot_file_country_is_optional(text, country):
+    assert boot_config.parse_country(text) == country
+
+
+@pytest.mark.parametrize("bad", ["USA", "00", "U", "US; reboot", "$(id)"])
+def test_an_invalid_boot_file_country_never_reaches_raspi_config(bad, tmp_path):
+    boot, cmdline = tmp_path / "quartermaster.txt", tmp_path / "cmdline.txt"
+    boot.write_text("country=%s\n" % bad)
+    cmdline.write_text("root=x\n")
+    said = boot_config.apply_country(str(boot), str(cmdline), run=lambda *a, **k: pytest.fail("ran raspi-config"))
+    assert "keeping the current Wi-Fi country" in said
+
+
+def test_the_boot_file_country_is_set_once_and_only_when_asked(tmp_path):
+    boot, cmdline, calls = tmp_path / "quartermaster.txt", tmp_path / "cmdline.txt", []
+
+    def run(command, **_):
+        calls.append(command)
+        cmdline.write_text("root=x cfg80211.ieee80211_regdom=%s\n" % command[-1])
+        return subprocess.CompletedProcess(command, 0)
+
+    cmdline.write_text("root=x cfg80211.ieee80211_regdom=GB\n")
+    assert boot_config.apply_country(str(boot), str(cmdline), run).startswith("could not set")
+    boot.write_text((IMAGE / "quartermaster.txt").read_text())
+    assert boot_config.apply_country(str(boot), str(cmdline), run) == "" and not calls
+    boot.write_text("country=us\n")
+    assert boot_config.apply_country(str(boot), str(cmdline), run) == "Wi-Fi country set to US"
+    assert calls == [["raspi-config", "nonint", "do_wifi_country", "US"]]
+    assert boot_config.apply_country(str(boot), str(cmdline), run) == "Wi-Fi country is US" and len(calls) == 1
+    boot.write_text("country=ZZ\n")
+    refused = boot_config.apply_country(str(boot), str(cmdline), lambda c, **_: subprocess.CompletedProcess(c, 1))
+    assert refused == "raspi-config refused the Wi-Fi country ZZ"
 
 
 def test_the_boot_config_unit_runs_before_the_app_and_points_at_the_installed_script():
@@ -149,7 +185,7 @@ def test_the_image_script_is_strict_cleans_up_and_keeps_imager_customisation_wor
     assert "dtparam=spi=on" in script and "--no-install-recommends install /tmp/quartermaster-pi.deb" in script
     assert "useradd --system" not in script and "--shell /usr/sbin/nologin" in script
     assert 'useradd --uid "$service_id"' in script and "radiod.peer_allowed" in script
-    for unit in ("quartermaster-radio.socket", "quartermaster-boot-config.service",
+    for unit in ("quartermaster-radio.socket", "quartermaster-update-resume.service", "quartermaster-boot-config.service",
                  '"quartermaster@$service_user.service"'):
         assert unit in re.search(r"^units=\(([^)]*)\)", script, re.M).group(1)
     groups = re.search(r"^groups_wanted=\(([^)]*)\)", script, re.M).group(1).split()
@@ -522,7 +558,7 @@ def test_the_image_check_finds_every_program_the_units_start():
     pattern = re.search(r"done < <\(sed -n '([^']+)' ", script).group(1)
     assert 'in_chroot test -x "$program" < /dev/null || missing+=" $program"' in script
     units = sorted(IMAGE.glob("quartermaster*.service")) + sorted((ROOT / "packaging").glob("quartermaster*.service"))
-    assert len(units) == 7
+    assert len(units) == 8
     found = subprocess.run(["sed", "-n", pattern, *map(str, units)], capture_output=True, text=True, check=True)
     assert set(found.stdout.split()) == {"/usr/bin/python3", "/usr/bin/quartermaster", "/usr/bin/find",
                                          "/usr/bin/sleep", "/usr/bin/ssh-keygen", "/usr/bin/systemctl"}
@@ -737,6 +773,15 @@ def test_the_radios_start_switched_on_and_the_image_sets_no_country():
     for forbidden in ("iw reg set", "do_wifi_country \"", "ieee80211_regdom=$", "REGDOMAIN="):
         assert forbidden not in script, forbidden
     assert "Wi-Fi and Bluetooth start switched on. No Wi-Fi country is set" in script
+
+
+def test_the_image_build_requires_the_tri_band_drivers_firmware_and_country_rules():
+    script = (ROOT / "tools" / "build_image.sh").read_text(encoding="utf-8")
+    assert "for driver in mt7921u mt7925u; do" in script and 'modinfo -k "$kernel" -F name "$driver"' in script
+    for name in ("mediatek/WIFI_RAM_CODE_MT7961_1.bin", "mediatek/WIFI_MT7961_patch_mcu_1_2_hdr.bin",
+                 "mediatek/mt7925/WIFI_RAM_CODE_MT7925_1_1.bin", "mediatek/mt7925/WIFI_MT7925_PATCH_MCU_1_1_hdr.bin",
+                 "regulatory.db", "regulatory.db.p7s"):
+        assert name in script
 
 
 COUNTRY_NOTICE = IMAGE / "wifi_country_notice.sh"
