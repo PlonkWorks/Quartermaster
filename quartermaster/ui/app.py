@@ -2509,12 +2509,13 @@ class App:
 
     def booted(self):
         from quartermaster.system import cap_startup
-        from quartermaster.ui.cap_switch import CapSwitch
         paused = cap_startup.expected_pause(self._cap_startup_reason)
         if self._cap_startup_reason and not paused:
             return  # An uncertain owner still needs an explicit inspection.
-        if isinstance(self.screen, CapSwitch) and self.screen.result is not None:
-            return  # Keep an explicit handoff result visible without changing Auto start.
+        if self.cardputer:  # Other packages leave the cap screens out.
+            from quartermaster.ui.cap_switch import CapSwitch
+            if isinstance(self.screen, CapSwitch) and self.screen.result is not None:
+                return  # Keep an explicit handoff result visible without changing Auto start.
         if self.cfg.get("auto_start"):
             self.start_wardrive(ask=False)
         elif paused:

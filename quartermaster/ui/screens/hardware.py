@@ -170,10 +170,11 @@ class Hardware(Screen):
             from quartermaster.ui.cap_switch import NAMES
             cards.append(dict(tag='CAP', color=GOLD, title=ui_message("Remembered cap: %s") % NAMES[remembered],
                               detail=ui_message("Header paused. OK: Switch cap"), right='', switch_cap=True))
-        from quartermaster.ui.scout_gpio import hardware_card
-        scout = hardware_card(app)
-        if scout is not None:
-            cards.append(scout)
+        if getattr(app, "cardputer", False) is True:
+            from quartermaster.ui.scout_gpio import hardware_card
+            scout = hardware_card(app)
+            if scout is not None:
+                cards.append(scout)
         known = app.nodes.known()
         blocks = getattr(app.hw, "gh0st_bt_blocks", None)
         if not app.hw.adapters and not any(node["connected"] for node in known):
