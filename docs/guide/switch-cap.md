@@ -24,6 +24,17 @@ header setup requires its separate administrator preparation; this screen
 switches only Scout and LoRa. Users who have not remembered a cap retain their
 existing connector workflow.
 
+## Change the cap safely
+
+The CardputerZero does not support changing a cap while it is on.
+
+1. Save the recording and quit Quartermaster.
+2. Slide the power switch to the left. Wait for a full shutdown. A dark screen alone can mean that only the display is asleep.
+3. Change the cap. Fit the antenna before using the LoRa cap.
+4. Switch the device on, open Quartermaster and activate the cap as below.
+
+[All the steps in one list](new-features.md#change-between-the-scout-and-lora-caps)
+
 ## Use the fitted cap now
 
 1. Save and stop any recording. Finish Recon, node/hub operations, recovery,

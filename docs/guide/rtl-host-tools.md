@@ -1,5 +1,11 @@
 # RTL-SDR host tools for V4 and V4L
 
+[Back to the guide](README.md)
+
+**On the CardputerZero and most DIY Pis there is nothing to install for a V4L.** Plug it in with its antenna, open
+**Radio > Stick** and run its check, then try a strong local FM station in **Radio > Listen > Presets**. See
+[the short steps](new-features.md#use-an-rtl-sdr-blog-v4l). The rest of this page explains why, and covers other hosts.
+
 The RTL-SDR Blog V4L needs a library that understands its R828S tuner and RF input
 switching. An older library can open the receiver and deliver samples without
 receiving the intended signal correctly. V4 support alone is not V4L support.

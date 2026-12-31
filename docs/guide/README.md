@@ -26,6 +26,7 @@ A few words used everywhere in this guide:
 1. [Install and update](install.md)
 2. [First start and the GPS](first-start.md)
 3. [The wardrive screen and keys](wardrive.md)
+4. [New features, step by step](new-features.md)
 
 ## Everything else
 
@@ -63,6 +64,7 @@ A few words used everywhere in this guide:
 - [Files and logs](files.md): where everything is kept.
 - [Troubleshooting](troubleshooting.md): every Hardware screen message, and common problems.
 - [CardputerZero framebuffer startup on Kali](framebuffer-startup.md): the display buffer correction, diagnostic command and validation limits.
+- [Quartermaster in RaspyJack](raspyjack.md): install, update and open it from the RaspyJack menu.
 - [Build a DIY Quartermaster](../diy.md): a Raspberry Pi with a Waveshare joystick screen, the same parts as Raspyjack.
 - [License and credits](license.md)
 

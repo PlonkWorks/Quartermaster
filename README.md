@@ -163,6 +163,8 @@ New to Quartermaster? The [user guide](docs/guide/README.md) explains everything
 - [Optional RTL-SDR V4/V4L host tools](docs/guide/rtl-host-tools.md): matched tools and library, explicit selection and rollback without replacing system drivers.
 - [FM and AM receiver selection](docs/guide/listen-receivers.md): RTL-SDR and HackRF listening, receiver limits and validation status.
 
+- [New features, step by step](docs/guide/new-features.md): short directions for everything added from 1.5.0 to 1.5.17.
+- [Quartermaster in RaspyJack](docs/guide/raspyjack.md): install, update and open it from the RaspyJack menu.
 - [Install and update](docs/guide/install.md) · [First start and the GPS](docs/guide/first-start.md) · [The wardrive screen and keys](docs/guide/wardrive.md) · [Settings](docs/guide/settings.md)
 - [Languages](docs/guide/languages.md): separate regional packs, English fallback and translation review.
 - [Wi-Fi adapters](docs/guide/wifi-adapters.md) · [Power and USB hubs](docs/guide/power.md) · [Getting the most networks](docs/guide/more-networks.md) · [Deep scan](docs/guide/deep-scan.md)
