@@ -62,6 +62,10 @@ Both packages include the same radio helper and Wi-Fi capability handling. Neith
 
 Stop and save the recording, then export **Settings > Diagnostics** using the on-screen Export action. This report includes bounded channel counts and regulatory status without network names, coordinates, raw regulatory output or adapter serial numbers. Include the Quartermaster version, whether it was opened from RaspyJack, the DIY image/version, the adapter model and USB ID, and whether a known 6 GHz access point is nearby.
 
+Diagnostics also gathers a small software inventory in the background: the OS ID and version, `iw` version, installed Quartermaster, MediaTek firmware and regulatory database package versions, and the installed radio helper's protocol and file hash. These facts are cached for five minutes. Reopen the screen or export again after the first read finishes if a field initially says **Unknown**. An unavailable query stays unknown; it does not establish that a dependency is missing. Installed package and helper-file versions do not prove which firmware or helper process is currently running, or that a radio can receive 6 GHz.
+
+Node mode distinguishes an unavailable capability check, 6 GHz frequencies that Linux marks disabled, and a successful driver report with no 6 GHz frequencies. Older helper versions may still give the general **No 6 GHz channels** message. These messages explain why no adapter qualified; they do not identify a single driver, firmware or country-setting fault. No diagnostic action changes the Wi-Fi country, enabled channels, Monitor selection or saved settings.
+
 Review terminal output before posting it publicly. `iw dev` and other general system commands can contain interface identities. Do not attach API keys, full recordings or location data to diagnose an unavailable band.
 
 The automated coverage checks validate single-adapter eligibility, passive 6 GHz frequencies, disjoint USB assignments and matching package contents. They do not establish reception on every DIY image or driver. Reports where the underlying OS state has not been supplied remain unconfirmed.

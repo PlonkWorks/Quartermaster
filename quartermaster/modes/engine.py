@@ -23,7 +23,7 @@ from quartermaster.logbook.tracker import BLE, BT, WIFI, Tracker
 from quartermaster.logbook.wifi_names import NameHistory
 from quartermaster.lora import mesh, sx1262
 from quartermaster.radio import autoconnect, deepscan, managed_scan, selected_scan, shared_scan
-from quartermaster.radio.ble import BleScanner, fresh_observation, poll_delay
+from quartermaster.radio.ble import BleScanner, SnapshotObservations, fresh_observation, poll_delay
 from quartermaster.system.bluetooth_health import snapshot as bluetooth_snapshot
 from quartermaster.radio.wifi import ScanUnavailable, WifiFleet
 from quartermaster.system import faults, hardware, ownership, performance, powerguard, radio_choices
@@ -819,10 +819,13 @@ class Wardrive:
             self._listen_sky()
 
     def _mesh_wanted(self, checked=True):
-        """Whether the Cap LoRa-1262 listens: On always, Auto once the cap was found at start. Never while the
-        look for it still holds the radio: the upkeep starts listening once it is done."""
+        """On retries eligible LoRa sources; Auto waits until one is found. A saved
+        preference never starts a listener on pins reserved by another cap. Never
+        compete with discovery: upkeep starts listening once the check is done."""
         mode = self.cfg.get("lora", "auto")
         if mode is False or self.cap is None or not sx1262.plan(self.cfg.get("country", "US")):
+            return False
+        if not getattr(self.cap, "can_listen", lambda: True)():
             return False
         if checked and self.cap.state == sx1262.CHECKING:
             return False
@@ -1940,7 +1943,7 @@ class Wardrive:
         session = self._stop if session is None else session
         scanner = self.ble if scanner is None else scanner
         interval = self.cfg.get("ble_interval", 1.0)
-        last_rssi, waited = {}, True
+        last_rssi, waited = SnapshotObservations(), True
         while not session.is_set():
             began = time.monotonic()
             retry = False
@@ -1955,7 +1958,8 @@ class Wardrive:
                     if waited and not self.waiting:
                         last_rssi.clear()
                     waited = self.waiting
-                    changed = self._ble_sink(seen, last_rssi)
+                    with last_rssi.snapshot(seen):
+                        changed = self._ble_sink(seen, last_rssi)
                     observed = getattr(scanner, "observed", None)
                     if changed and observed is not None:
                         observed()

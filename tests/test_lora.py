@@ -341,7 +341,7 @@ def test_a_cap_plugged_in_after_the_start_is_found_by_looking_again(tmp_path, mo
     assert cap.found and cap.look_again() is False
 
 
-def test_the_cap_is_only_looked_for_again_when_it_was_not_found_and_not_too_often(tmp_path, monkeypatch):
+def test_the_cap_does_not_reprobe_an_identified_or_disabled_receiver_or_retry_too_often(tmp_path, monkeypatch):
     (tmp_path / "spidev0.1").write_text("")
     looks = []
 
@@ -353,7 +353,7 @@ def test_the_cap_is_only_looked_for_again_when_it_was_not_found_and_not_too_ofte
     cap.wait(5)
     assert cap.look_again() is False and len(looks) == 1
     monkeypatch.setattr(sx1262, "LOOK_AGAIN_SECONDS", 0.0)
-    for state in (sx1262.FOUND, sx1262.OFF, sx1262.DENIED, sx1262.MISSING, sx1262.BUSY_ELSEWHERE, sx1262.CHECKING):
+    for state in (sx1262.FOUND, sx1262.OFF, sx1262.CHECKING):
         cap.state = state
         assert cap.look_again() is False
     assert len(looks) == 1

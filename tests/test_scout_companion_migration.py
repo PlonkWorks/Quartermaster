@@ -102,6 +102,10 @@ def snapshot(host):
 def real_switch_preflight(host, monkeypatch, power):
     """Use the same transport guard as trial acceptance and normal operation."""
     monkeypatch.setitem(sys.modules, "quartermaster.nodes.scout_companion_transport", transport)
+    from quartermaster.system import cap_startup
+    header_reason = cap_startup.header_reason
+    monkeypatch.setattr(cap_startup, "header_reason",
+                        lambda **kwargs: header_reason(**dict(kwargs, owner=os.geteuid())))
     driver = host.paths.at("/sys/bus/platform/drivers/leds-gpio")
     driver.mkdir(parents=True)
     for name, level in (("ext_usb_gpio_fun", b"0\n"), ("ext_5v_out", power)):

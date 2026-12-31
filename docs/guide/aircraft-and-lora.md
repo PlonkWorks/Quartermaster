@@ -37,9 +37,9 @@ What the Hardware screen says about the stick:
 | In use by another program | Close the other program that uses the stick. |
 | rtl-sdr is missing. Reinstall Quartermaster | Reinstall with `apt` (see [Install](install.md)). |
 | It stopped. Trying again soon. | It restarts by itself. |
-| Removed. Listens again once it is back. | The cap was pulled off during a wardrive. Put it back and LoRa listens again within about 5 seconds. |
+| Removed. Listens again once it is back. | The receiver stopped answering. Recovery retries do not make powered cap swaps safe: save the recording and follow the top-connector power-off procedure before handling a cap. |
 
-## HackRF and PortaPack HRF mode (experimental)
+## HackRF and PortaPack HRF mode
 
 Quartermaster 1.5.11 adds **Radio > HackRF > Check**. Opening the page does nothing until
 Check is selected. It checks the selected serial, current user's USB-node permissions, the cooperative
@@ -59,7 +59,7 @@ Use `--serial` followed by the full 32-character serial when more than one recei
 This command does not change the saved aircraft source. Its exit status is 0 when the listed host
 checks pass and 1 when setup is incomplete. A disconnected receiver is an incomplete check, not a fault.
 
-Quartermaster **1.5.6** adds an optional experimental HackRF aircraft source. It receives 1090 MHz ADS-B through the
+Quartermaster supports an optional HackRF aircraft source. It receives 1090 MHz ADS-B through the
 existing aircraft decoder, wardrive log and viewer. The default **Aircraft source > Default (RTL / system)**
 keeps the existing RTL-SDR and system-feed behavior. Physical reception and simultaneous scanning performance
 still require acceptance on each host.
@@ -75,7 +75,7 @@ still require acceptance on each host.
    HackRF Pro requires host tools and libhackrf with Pro support; older distribution packages may predate it.
    See [isolated HackRF host-tool setup](hackrf-host-tools.md) for a pinned, reversible installation and firmware compatibility limits.
 3. Stop the wardrive and close the aircraft viewer. In **Settings > Aircraft source**, select
-   **HackRF (experimental)**. Under **HackRF receiver**, choose the connected serial, or use **Only connected
+   **HackRF**. Under **HackRF receiver**, choose the connected serial, or use **Only connected
    HackRF** when exactly one is attached. A saved serial is retained when unplugged and is never silently
    replaced by another receiver.
 4. Leave **Aircraft (ADS-B)** on **Auto**, or select **On** to see status even when unplugged. Open
@@ -96,10 +96,13 @@ the existing CRC and two-valid-frame checks. Wardrive records also retain the no
 opening the viewer does not bypass them. **Stop + save** includes the final complete decoded frames still
 waiting in the receiver before it finishes the AIR log.
 
-The 2.4 MS/s profile follows the working low-rate integration, but HackRF's hardware documentation recommends
-at least 8 MS/s because of ADC and analog-filter behavior. It is not a claim of maximum sensitivity.
-Higher-rate sampling with filtered decimation would add load and is not part of this profile.
-See the [HackRF sampling-rate guidance](https://hackrf.readthedocs.io/en/latest/sampling_rate.html) and
+The 2.4 MS/s USB profile follows the working integration and is not a claim of maximum sensitivity.
+The classic HackRF sampling-rate guidance recommends at least 8 MS/s because of ADC and analog-filter
+behavior. HackRF Pro has a different internal sampling and FPGA decimation path, so that limitation
+must not be assumed to describe Pro's RF performance. Compare receiver models separately. A host-side
+higher-rate stream with filtered decimation would add load and is not part of this profile.
+See the [HackRF sampling-rate guidance](https://hackrf.readthedocs.io/en/latest/sampling_rate.html),
+[official HackRF Pro architecture explanation](https://greatscottgadgets.com/2025/06-27-hackrf-pro-q-a/) and
 [FlightAware decoder source](https://github.com/flightaware/dump1090).
 
 On a **CardputerZero or Zero 2 W**, this receiver adds CPU work and USB traffic alongside Wi-Fi, Bluetooth and
@@ -108,7 +111,7 @@ GPS. Software tests do not establish RF reception, power stability or wardrive t
 responsiveness and network collection before relying on it. Switch **Aircraft source** back to **Default** to
 return to the existing receiver path. Optional tools do not become mandatory dependencies for regular users.
 
-A short CardputerZero check with HackRF Pro, one ALFA Wi-Fi adapter and an LC29H GPS received aircraft and saved a complete aircraft file alongside Wi-Fi/Bluetooth observations, with no GPS losses reported. The host used compatible HackRF tools and the FlightAware decoder. This confirms that particular USB receive/save path; receiver reconnects, sustained load, other hosts and RF sensitivity remain separate checks. The source stays experimental.
+A short CardputerZero check with HackRF Pro, one ALFA Wi-Fi adapter and an LC29H GPS received aircraft and saved a complete aircraft file alongside Wi-Fi/Bluetooth observations, with no GPS losses reported. The host used compatible HackRF tools and the FlightAware decoder. This confirms that particular USB receive/save path; receiver reconnects, sustained load, other hosts and RF sensitivity remain separate checks. HackRF USB aircraft reception is a supported feature. These acceptance limits still apply.
 
 For a host acceptance check, first confirm that **Radio > Aircraft** shows aircraft with the selected HackRF.
 Then start a wardrive with a valid GPS fix, reopen the viewer, and confirm that aircraft also enter the wardrive
@@ -219,7 +222,15 @@ the [V4 driver requirement](https://www.rtl-sdr.com/V4/) and the separate
 image, use a compatible package set supplied or reviewed for that image. Updating the matching library and
 tools through packages preserves dependency tracking; do not mix an unmanaged library with unrelated tools
 or apply a blanket purge while diagnosing a working wardriving setup. Quartermaster does not install or
-replace drivers from Listen.
+replace drivers from Listen. Where the image's tools lack V4/V4L support, the
+[optional matched RTL runtime](rtl-host-tools.md) provides a pinned staging build and a reversible
+per-launch selection without replacing system libraries. Build and linkage checks do not prove reception.
+
+Listen stops with a specific error if the tool explicitly rejects the requested frequency or sample
+rate. Samples from that failed setup are not treated as successful reception. A recording already
+in progress is finalized when the rejection is detected. A startup PLL or gain advisory on its own is
+not the same as a rejected tuning request. AM remains limited to the advertised tuning range; it does
+not imply support for ordinary low-frequency AM broadcast on every receiver.
 
 Before requesting a driver update, retain the exact receiver model, Quartermaster and image versions,
 the Stick check result and the listening frequency/mode. These read-only Linux commands collect package
@@ -264,6 +275,10 @@ With the **M5Stack Cap LoRa-1262** fitted, Quartermaster also logs the Meshtasti
 1. Nothing to install.
 2. Restart the Cardputer once after the first install.
 3. Fit the cap using the [top-connector hardware-change procedure](top-connector.md#changing-the-hardware). The header must be in GPIO-accessory mode. Quartermaster checks that the radio on the cap answers when it opens, and on **Auto** it keeps looking while the cap is not found, about every 10 seconds during a wardrive too. When found, it says "LoRa cap found". The wardrive then listens on it, whichever GPS gives the position, such as a USB GPS. Detection does not take over a header selected for USB.
+
+If the cap is not detected, open **Radio > LoRa > Check LoRa cap**. The page distinguishes a missing radio from Scout ownership, active header USB, an unreadable route or unavailable LoRa SPI support. **R: Check cap** retries once while idle and eligible; it does not change routing, GPS or saved settings. Normal automatic detection also retries recoverable permission, busy-driver and dependency errors at its bounded cadence.
+
+A Cardputer previously prepared for **Scout Companion GPIO** may have a boot reservation that disables the LoRa SPI device. Selecting GPIO accessories alone cannot restore that driver. The explicit [Switch cap](switch-cap.md) flow can prepare the supported, verified host profile for a later boot; it does not rewrite files merely because a cap disappears. The [header-cap ownership review](../design/header-cap-detection.md) describes the pin ownership and physical validation limits. Live kernel profile switching and powered cap swaps remain unsupported.
 4. **Settings > LoRa mesh** is on **Auto**, so every wardrive listens when the cap was found. **On** always listens and says when the cap is missing. **Off** never listens.
 5. Set **Settings > Country**. Quartermaster asks the first time you start a wardrive with the cap.
 
@@ -295,6 +310,13 @@ When the wardrive stops, a `.mesh.json.gz` file goes beside the WiGLE log:
 
 What the Hardware screen says about the cap:
 
+If the running Scout profile owns the header, open **Radio > LoRa > Check LoRa cap >
+OK: Switch cap**. The [shared cap-switch screen](switch-cap.md) distinguishes the
+active profile from a prepared LoRa profile and explains a pending change. Preparing
+LoRa closes the app normally but never reboots it or changes live pin ownership.
+The cap's ordinary **R: Check cap** action still refuses a header owned by Scout,
+header USB or another accessory.
+
 | Message | Meaning |
 | --- | --- |
 | Ready. It listens in the next wardrive. | All is fine. |
@@ -304,7 +326,8 @@ What the Hardware screen says about the cap:
 | Set your country in Settings. | Choose a country first. |
 | Looking for it | It is being checked. |
 | Not found. Plug it in, then switch on. | No cap answered. On **Auto**, Quartermaster looks again every 10 seconds. |
-| No permission yet. Restart once. | Restart once after installing. |
+| LoRa hardware access denied. Check permissions. | Access to a required GPIO, SPI, I2C, USB or cap-power control was denied. Check the device permissions and the running app's group membership. |
+| Cap power could not be confirmed. Check power and retry. | The cap-power control could not be read or enabled, or did not report a positive value. This does not establish a permission fault or prove that a restart will help. |
 | In use by another app | Close the other app. |
 | Header USB is active | This session uses header USB, or the hardware switch reports USB enabled. The header LoRa probe leaves that route alone. Stop and save before changing accessories or the connector route. |
 | Header USB route unavailable | The USB/GPIO switch cannot be read or its state is not recognized. The header LoRa probe stays inactive; check Top connector status before proceeding. |
@@ -323,7 +346,7 @@ Without the cap, a USB LoRa stick does the same: the **Elecrow MeshStick**, the 
 - Pull one out during a wardrive and LoRa pauses. Plug the cap or a stick back in and it listens again within about 5 seconds.
 - The Hardware screen shows the stick by its name, such as "MeshStick for mesh nodes", with the same messages as the cap.
 - "In use by another app" means a program such as `meshtasticd` holds the stick. Stop it first.
-- "No permission yet. Restart once." can show the first time after installing. Plug the stick in again, or restart once.
+- "LoRa hardware access denied. Check permissions." means access was denied. Check the USB device permissions and the running app's group membership; an app started before a permission update can still have its older groups.
 - A stick that does not answer as a LoRa radio is left alone until it is plugged in again. Quartermaster only reads from it, so a CH341 that is something else, such as a flash programmer, is never written to.
 - A MeshToad can draw more than a USB port gives, so it sends at a lower power than the cap. Listening is the same.
 

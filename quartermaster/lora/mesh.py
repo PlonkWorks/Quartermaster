@@ -499,8 +499,10 @@ class Listener:
 
     def status(self):
         detail = self.profile.short if self.state == LISTENING else WORDS.get(self.reason or self.state, "")
+        if self.state == FAILED and not self._opened and not self.reason:
+            detail = "Could not start. Trying again soon."
         return {"state": self.state, "nodes": len(self.mesh), "packets": self.packets, "detail": detail,
-                "reason": self.reason}
+                "reason": self.reason, "opened": self._opened}
 
     def now(self):
         """The time a packet heard now would be stamped with, to say how long ago a node was heard."""

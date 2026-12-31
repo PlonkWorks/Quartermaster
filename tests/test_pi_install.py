@@ -72,7 +72,7 @@ def test_handheld_entry_opens_selected_hat_and_closes_it_on_exit(profile, monkey
         assert gps.candidates() == ports
         find_ports.assert_called_once_with(cardputer=False)
         assert updates is updates_check.check_pi and not splash and intro is None
-        instance = Mock(logs_dir=tmp_path)
+        instance = Mock(logs_dir=tmp_path, _update_target=None)
         seen.append(instance)
         return instance
 
@@ -96,9 +96,10 @@ def test_pi_update_checks_only_releases_with_a_pi_artifact():
     cardputer = release("v2.0.0", "quartermaster.deb")
     missing = release("pi-v2.0.0", "quartermaster-pi_1.9.0_all.deb")
     draft = release("pi-v3.0.0", "quartermaster-pi_3.0.0_all.deb", draft=True)
-    pi = release("pi-v1.3.0", "quartermaster-pi_1.3.0_all.deb", prerelease=True)
-    older = release("pi-v1.2.5", "quartermaster-pi_1.2.5_all.deb", prerelease=True)
-    assert updates_check.check_pi("1.2.5", github(cardputer, missing, draft))[0] == updates_check.UNKNOWN
+    preview = release("pi-v1.4.0", "quartermaster-pi_1.4.0_all.deb", prerelease=True)
+    pi = release("pi-v1.3.0", "quartermaster-pi_1.3.0_all.deb", prerelease=False)
+    older = release("pi-v1.2.5", "quartermaster-pi_1.2.5_all.deb", prerelease=False)
+    assert updates_check.check_pi("1.2.5", github(cardputer, missing, draft, preview))[0] == updates_check.UNKNOWN
     assert updates_check.check_pi("1.2.5", github(cardputer, older, pi, missing))[:2] == (updates_check.GITHUB, "1.3.0")
     assert updates_check.check_pi("1.3.0", github(pi))[0] == updates_check.LATEST
 
@@ -122,7 +123,8 @@ def test_pi_installer_contains_both_profiles_and_an_unprivileged_launcher(tmp_pa
     assert launcher.stat().st_mode & 0o111
     assert 'quartermaster --display "$display" "$@"' in launcher.read_text()
     assert (stage / "etc/quartermaster/display").read_text().strip() == "st7735-128"
-    assert (stage / "DEBIAN/conffiles").read_text().strip() == "/etc/quartermaster/display"
+    assert (stage / "DEBIAN/conffiles").read_text().splitlines() == [
+        "/etc/quartermaster/display", "/etc/sudoers.d/quartermaster-updates"]
     assert (stage / "usr/lib/quartermaster/app/quartermaster/ui/hat.py").is_file()
     for name in ("ui/orientation.py", "ui/hg_screen.py", "system/hg_hat.py"):
         assert (stage / "usr/lib/quartermaster/app/quartermaster" / name).is_file()

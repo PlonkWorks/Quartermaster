@@ -191,6 +191,9 @@ def companion_host_status(app):
     """
     if not supported(app):
         return False, ""
+    from quartermaster.nodes.scout_route import gpio_allowed
+    if not gpio_allowed(app):
+        return False, ui_message("Scout is unavailable while another cap owns the header. Open Switch cap.")
     from quartermaster.nodes.scout_companion import CompanionProfile
     profile = getattr(app, "_scout_profile", None)
     if type(profile) is CompanionProfile:

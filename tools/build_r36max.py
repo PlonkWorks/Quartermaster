@@ -2,9 +2,10 @@
 
 import argparse
 import json
+import sys
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from tempfile import TemporaryDirectory
-from zipfile import ZIP_DEFLATED, ZipFile
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -12,7 +13,8 @@ BUNDLE = Path("quartermaster-r36max")
 CARDPUTER_ONLY = frozenset(("nodes/scout_status.py", "nodes/scout_usb.py", "nodes/scout_gpio.py",
                             "nodes/scout_poll.py", "nodes/scout_port.py", "nodes/scout_managed.py", "nodes/scout_profile.py",
                             "nodes/scout_companion.py", "nodes/scout_companion_profile.py", "nodes/scout_companion_transport.py",
-                            "ui/scout_usb.py", "ui/scout_gpio.py", "ui/scout_link.py"))
+                            "ui/scout_usb.py", "ui/scout_gpio.py", "ui/scout_link.py", "ui/lora_cap.py",
+                            "ui/cap_switch.py", "system/cap_profile_client.py"))
 
 
 def files(folder):
@@ -53,6 +55,10 @@ def add_wheels(bundle, wheels):
 
 
 def main():
+    sys.path.insert(0, str(ROOT))
+    from quartermaster.system import receive_demod
+    receive_demod.validate_package(root=ROOT / "quartermaster/assets/sdr/receive-demod",
+                                   source=ROOT / "quartermaster/sdr/native/receive_demod.c")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, default=ROOT / "build", help="output directory")
     parser.add_argument("--wheels", type=Path, help="folder of Python wheels compatible with the handheld")
@@ -77,7 +83,15 @@ def main():
             bundle.writestr(f"{BUNDLE}/{BUNDLE}.port.json", json.dumps(manifest, indent=2) + "\n")
             bundle.write(ROOT / "LICENSE", BUNDLE / "LICENSE")
             for path, relative in files(ROOT / "quartermaster"):
-                bundle.write(path, BUNDLE / "quartermaster" / relative)
+                destination = BUNDLE / "quartermaster" / relative
+                if relative.parts[:3] == ("assets", "sdr", "receive-demod") and relative.name == "receive-demod":
+                    info = ZipInfo(destination.as_posix())
+                    info.create_system = 3
+                    info.external_attr = 0o100755 << 16
+                    info.compress_type = ZIP_DEFLATED
+                    bundle.writestr(info, path.read_bytes())
+                else:
+                    bundle.write(path, destination)
             add_wheels(bundle, wheels)
         archive.replace(output)
     print(output)

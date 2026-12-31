@@ -398,7 +398,7 @@ class Hardware(Screen):
                 (on is False or on == "auto" and live is None):
             return None
         card = {"tag": "USB" if selected_adsbee else "SDR", "color": GOLD,
-                "title": ui_message("Aircraft (ADSBee USB)") if selected_adsbee else ui_message("Aircraft (HackRF experimental)") if selected_hackrf else
+                "title": ui_message("Aircraft (ADSBee USB)") if selected_adsbee else ui_message("Aircraft (HackRF)") if selected_hackrf else
                 ui_message("Radio for aircraft (RTL-SDR)")}
         if node_source and not plugged:
             card.update(tag="NODE", title=join_messages(" · ", (ui_message("Aircraft"), "ADSBee",
@@ -478,6 +478,11 @@ class Hardware(Screen):
             return dict(card, detail=ui_message("Ready. It listens in the next wardrive."))
         else:
             state = cap.state
+        if getattr(cap, "kind", "cap") == "cap" and getattr(app, "cardputer", False):
+            from quartermaster.ui.lora_cap import blocked
+            code, reason = blocked(app)
+            if code:
+                return dict(card, detail=reason, color=AMBER, edge=AMBER, detail_color=AMBER, right="")
         card.update(detail=mesh.WORDS.get(state, mesh.WORDS[mesh.FAILED]), right="")
         if state != sx1262.CHECKING:
             card.update(color=AMBER, edge=AMBER, detail_color=AMBER)

@@ -154,6 +154,8 @@ class Wardrive(Screen):
         if s["ble_error"] and s["ble_error"] != STARTING:     # a scan starting again is not a problem to show
             return s["ble_error"], AMBER
         if not app.square and (s.get("lora") or {}).get("state") == mesh.FAILED:
+            if not s["lora"].get("opened", True):
+                return ui_message("The %s could not start. See Hardware.") % radio_name(app), AMBER
             return ui_message("The %s stopped listening. See Hardware.") % radio_name(app), AMBER
         if not app.square and s.get("lora") is not None and not app.cfg.get("country_set"):
             return ui_message("LoRa uses the %s band. Set your country in Settings.") % sx1262.region_name(
