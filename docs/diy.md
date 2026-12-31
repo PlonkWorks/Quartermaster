@@ -1,6 +1,6 @@
 # Build a DIY Quartermaster
 
-This guide covers Quartermaster 1.5.17 for Waveshare DIY Raspberry Pi handhelds. The update adds compact recording metadata, Bluetooth replay protection, [FM/AM receiver selection](guide/listen-receivers.md), SDR tuning-failure handling, optional [matched RTL-SDR host tools](guide/rtl-host-tools.md), stale USB reply rejection and [confirmed in-app package updates](guide/install.md). Diagnostics distinguishes missing, disabled and unreported 6 GHz capability and includes a cached software inventory. Controlled USB radios and supported nodes share eligible bands across the three [Channel priority choices](guide/channel-priority.md), while internal Wi-Fi scans independently. Saved settings and Monitor selection are preserved. Check release assets before downloading images; physical radio, display and long-drive acceptance remains separate from automated tests.
+This guide covers Quartermaster 1.5.17 for Waveshare DIY Raspberry Pi handhelds. The update adds compact recording metadata, Bluetooth replay protection, [FM/AM receiver selection](guide/listen-receivers.md), SDR tuning-failure handling, an included [RTL-SDR Blog V4L driver](guide/rtl-host-tools.md), stale USB reply rejection and [confirmed in-app package updates](guide/install.md). Diagnostics distinguishes missing, disabled and unreported 6 GHz capability and includes a cached software inventory. Controlled USB radios and supported nodes share eligible bands across the three [Channel priority choices](guide/channel-priority.md), while internal Wi-Fi scans independently. Saved settings and Monitor selection are preserved. Check release assets before downloading images; physical radio, display and long-drive acceptance remains separate from automated tests.
 
 The [LG290P USB GPS guide](guide/lg290p.md) covers ordinary GNSS reception and external RTK corrections. The header-USB LoRa guard is specific to CardputerZero; the separate DIY AIO path keeps its existing behavior. Short CardputerZero receiver checks do not establish physical acceptance on either Waveshare DIY profile.
 
@@ -463,10 +463,10 @@ Some settings that are good to know on a Pi:
 
 The aircraft viewer is new in 1.2.9. With an RTL-SDR stick, it shows the aircraft around you.
 
-For V4/V4L receivers whose image lacks a compatible driver, see the
-[optional matched RTL host tools](guide/rtl-host-tools.md). That procedure builds
-for the Pi's native architecture and selects the complete tool/library set for
-Quartermaster only. Updating the app alone does not install it. Listen reports
+The package includes the [driver for the RTL-SDR Blog V4L](guide/rtl-host-tools.md) and
+uses it when a V4L is plugged in. The original Zero W cannot run it and keeps the tools
+from Raspberry Pi OS. For a V4 whose image lacks a compatible driver, the same guide
+has an optional build for Quartermaster only. Listen reports
 rejected frequency or sample-rate settings instead of treating them as reception.
 
 1. Plug the stick into the Pi. On a Zero, plug it into the OTG hub.

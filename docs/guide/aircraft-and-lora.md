@@ -211,20 +211,22 @@ verification against its own source and receiver before it can be recognized her
 
 | Stick result | Next step |
 | --- | --- |
-| V4 or V4L driver not confirmed | Check that this OS supplies support for that exact model. V4L is a different model from V4. |
+| V4L driver not confirmed | Reinstall the matching Quartermaster package, which carries the V4L tools. An original Pi Zero W uses the OS tools instead. |
+| V4 driver not confirmed | Check that this OS supplies V4 support. V4 is a different model from V4L and uses the OS tools. |
 | Check passes, but FM radio is static | Select the FM radio preset, confirm the station frequency and use the same antenna and position as the working receiver. Record the mode, gain and clock correction shown; avoid changing several at once. |
 | Another stick was checked | Select or isolate the intended receiver while no recording is running, then repeat the check. |
 | In use, missing, or samples lost | Follow that specific message first; a driver-model check does not establish USB health or radio reception. |
 
-Updating Quartermaster does not necessarily update the system's receiver library. The manufacturer documents
+Quartermaster carries matched tools for the V4L and uses them only while one is connected; see
+[RTL-SDR host tools](rtl-host-tools.md). Other receivers use the system's tools, and updating
+Quartermaster does not update those. The manufacturer documents
 the [V4 driver requirement](https://www.rtl-sdr.com/V4/) and the separate
 [V4L requirement and Debian package method](https://www.rtl-sdr.com/V4l/). For a packaged CardputerZero or DIY
 image, use a compatible package set supplied or reviewed for that image. Updating the matching library and
 tools through packages preserves dependency tracking; do not mix an unmanaged library with unrelated tools
-or apply a blanket purge while diagnosing a working wardriving setup. Quartermaster does not install or
-replace drivers from Listen. Where the image's tools lack V4/V4L support, the
-[optional matched RTL runtime](rtl-host-tools.md) provides a pinned staging build and a reversible
-per-launch selection without replacing system libraries. Build and linkage checks do not prove reception.
+or apply a blanket purge while diagnosing a working wardriving setup. Quartermaster never replaces
+system drivers. Where the image's tools lack V4 support, the same guide describes a pinned staging build
+and a reversible per-launch selection. Build and linkage checks do not prove reception.
 
 Listen stops with a specific error if the tool explicitly rejects the requested frequency or sample
 rate. Samples from that failed setup are not treated as successful reception. A recording already
