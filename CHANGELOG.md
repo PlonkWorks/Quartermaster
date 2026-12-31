@@ -20,6 +20,30 @@
 - **Follow short directions for every new feature.** The guide has a step-by-step page for everything added from 1.5.0 to 1.5.17, and a page for installing and updating inside RaspyJack.
 - **Preserve existing workflows.** Keep controlled channel sharing, independent internal Wi-Fi scans, Bluetooth recovery, GPS, Scout Scanner/Hub roles, uploads and all saved radio choices. Native ESP32-C5 assignments remain limited to supported 2.4/5 GHz channels; Linux 6 GHz node mode still requires a 6 GHz-capable adapter.
 
+### Changing between the Scout and LoRa caps
+
+The same steps work in both directions, on a CardputerZero already set up for Scout. Never change a cap while it is on.
+
+1. Stop and save your wardrive, then quit Quartermaster.
+2. Slide the power switch to the left and wait for a full shutdown.
+3. Change the cap. Fit the antenna before you use the LoRa cap.
+4. Switch the device on and open Quartermaster.
+5. Open **Hardware**, go to **Remembered cap** and press **OK**. The first time, use **Radio > LoRa > Check LoRa cap** or **Settings > Scout Cap > GPIO link** instead.
+6. Choose the cap that is fitted, press **OK: Use this cap** and confirm. Quartermaster reopens by itself, without another restart.
+
+[Every new feature, step by step](https://github.com/valleytechsolutions/Quartermaster/blob/v1.5.17/docs/guide/new-features.md) | [Switch cap in detail](https://github.com/valleytechsolutions/Quartermaster/blob/v1.5.17/docs/guide/switch-cap.md)
+
+### Not yet tested on real hardware
+
+- Installing an update from inside the app. The first real one will be the version after 1.5.17.
+- Reception with a physical RTL-SDR Blog V4L.
+- The DIY package, its images and the `country=` setting on a real Pi. They were checked in emulation.
+- Drives past 25,000 networks.
+
+### Validation
+
+On one CardputerZero, the caps were changed once in each direction with the power off, and both handovers finished without another system restart. LoRa heard a mesh node and sent a message. Scout drives were saved with every record located.
+
 Validation distinguishes software tests from physical reception. Synthetic high-count recording and demodulation checks do not establish universal RF gains or freedom from paging. HackRF Pro FM audio, mute/unmute and return to wardriving were checked on CardputerZero; specific AM stations, the reported RTL-SDR V4L problem, the affected DIY 6 GHz setup, wireless aircraft relay and long-duration hardware recovery retain separate acceptance requirements. See the hardware and performance guides for supported configurations.
 
 ## 1.5.16
