@@ -1,0 +1,63 @@
+"""Pi 5 + Whisplay HAT+ touch target (the ``whisplay`` display profile).
+
+The panel is a 480x640 portrait DSI framebuffer (32bpp); the app renders a 640x480
+landscape frame and this module rotates it onto the panel. Touch comes from the Goodix
+capacitive controller as a standard evdev device, mapped back into landscape coordinates.
+"""
+
+from PIL import Image
+
+# The panel's native framebuffer is portrait; the app renders landscape and rotates to it.
+PANEL_W, PANEL_H = 480, 640       # native framebuffer size (portrait)
+LOGICAL_W, LOGICAL_H = 640, 480   # what the app draws (landscape)
+
+
+def to_landscape(px, py, rotation="CW"):
+    """Map a panel touch point (0..479, 0..639) to logical landscape (0..639, 0..479)."""
+    if rotation == "CW":
+        return (py, (PANEL_W - 1) - px)
+    if rotation == "CCW":
+        return ((PANEL_H - 1) - py, px)
+    raise ValueError("rotation must be 'CW' or 'CCW'")
+
+
+def landscape_to_panel(img, rotation="CW"):
+    """Rotate a 640x480 landscape frame to the panel's 480x640 portrait orientation."""
+    if rotation == "CW":
+        return img.transpose(Image.Transpose.ROTATE_270)
+    if rotation == "CCW":
+        return img.transpose(Image.Transpose.ROTATE_90)
+    raise ValueError("rotation must be 'CW' or 'CCW'")
+
+
+def detect_order(var):
+    """Return ``"XRGB"`` or ``"BGRX"`` from a parsed ``fb_var_screeninfo`` tuple.
+
+    Raises ``OSError`` if the framebuffer is not 32bpp true-colour. Field indices match
+    ``quartermaster/ui/display.py``'s ``_VAR_INFO``: bits_per_pixel at [6], red.offset at
+    [8], blue.offset at [14].
+    """
+    bpp = var[6]
+    if bpp != 32:
+        raise OSError("Expected a 32-bit framebuffer, got %d bpp" % bpp)
+    red_off, blue_off = var[8], var[14]
+    if red_off == 16 and blue_off == 0:
+        return "XRGB"
+    if red_off == 0 and blue_off == 16:
+        return "BGRX"
+    raise OSError("Unsupported 32bpp channel order: red@%d blue@%d" % (red_off, blue_off))
+
+
+def to_fb_bytes(img, order):
+    """Pack a panel-oriented image into little-endian 32bpp bytes in ``order``.
+
+    ``order`` is ``"XRGB"`` (memory bytes B,G,R,X) or ``"BGRX"`` (memory bytes R,G,B,X).
+    Pure Pillow; never imports numpy (which the alert tones load on another thread).
+    """
+    r, g, b = img.convert("RGB").split()
+    pad = Image.new("L", img.size, 0)
+    if order == "XRGB":
+        return Image.merge("RGBA", (b, g, r, pad)).tobytes()
+    if order == "BGRX":
+        return Image.merge("RGBA", (r, g, b, pad)).tobytes()
+    raise ValueError("order must be 'XRGB' or 'BGRX'")
