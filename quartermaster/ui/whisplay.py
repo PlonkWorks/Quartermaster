@@ -7,11 +7,14 @@ capacitive controller as a standard evdev device, mapped back into landscape coo
 
 import mmap
 import os
+import select
 import types
+from pathlib import Path
 
 from PIL import Image
 
 from quartermaster.ui import display as _fb
+from quartermaster.ui.keys import EVENT as _EVENT  # kernel input_event: struct("llHHi")
 
 # The panel's native framebuffer is portrait; the app renders landscape and rotates to it.
 PANEL_W, PANEL_H = 480, 640       # native framebuffer size (portrait)
@@ -140,3 +143,202 @@ class WhisplayDisplay:
         finally:
             if fd is not None:
                 os.close(fd)
+
+
+# --- Touch: evdev stream, gesture recognition -------------------------------
+
+# Linux evdev event types/codes we care about (linux/input-event-codes.h).
+_EV_SYN, _EV_KEY, _EV_ABS = 0, 1, 3
+_SYN_REPORT = 0
+_BTN_TOUCH = 0x14A
+_ABS_MT_SLOT = 0x2F
+_ABS_MT_POSITION_X, _ABS_MT_POSITION_Y = 0x35, 0x36
+_ABS_MT_TRACKING_ID = 0x39
+
+PROC_DEVICES = "/proc/bus/input/devices"
+GOODIX_NAME = "goodix"
+
+
+class Touch:
+    """A single contact sample in logical landscape coordinates."""
+
+    __slots__ = ("kind", "x", "y")
+
+    def __init__(self, kind, x, y):
+        self.kind = kind  # "down" | "move" | "up"
+        self.x = x
+        self.y = y
+
+    def __repr__(self):
+        return "Touch(%r, %d, %d)" % (self.kind, self.x, self.y)
+
+
+class Gesture:
+    """A recognised gesture in logical landscape coordinates."""
+
+    __slots__ = ("kind", "x", "y", "dx", "dy")
+
+    def __init__(self, kind, x, y, dx=0, dy=0):
+        self.kind = kind  # "tap" | "long" | "drag"
+        self.x = x
+        self.y = y
+        self.dx = dx
+        self.dy = dy
+
+    def __repr__(self):
+        return "Gesture(%r, %d, %d, %d, %d)" % (self.kind, self.x, self.y, self.dx, self.dy)
+
+
+def find_goodix(proc=PROC_DEVICES):
+    """Path of the Goodix touchscreen's event node, found by name (never a hardcoded eventN)."""
+    try:
+        blocks = Path(proc).read_text(errors="replace").split("\n\n")
+    except OSError as exc:
+        raise OSError("cannot read %s: %s" % (proc, exc)) from exc
+    for block in blocks:
+        lines = block.splitlines()
+        name = next((ln for ln in lines if ln.startswith("N: Name=")), "")
+        handlers = next((ln for ln in lines if ln.startswith("H: Handlers=")), "")
+        events = [h for h in handlers.split("=", 1)[-1].split() if h.startswith("event")]
+        if events and GOODIX_NAME in name.lower():
+            return "/dev/input/" + events[0]
+    raise OSError("no Goodix touchscreen found in %s" % proc)
+
+
+class Gestures:
+    """Turn a stream of first-slot Touch samples into tap / long-press / drag gestures.
+
+    Pure and deterministic: ``feed(touch, now)`` takes the current time in seconds and returns
+    the gestures that sample completed. Only the first active contact is tracked; a second
+    "down" arriving before the first lifts (a ghost or a second finger) is ignored.
+    """
+
+    TAP_MAX_MS = 300    # a press shorter than this, within SLOP, is a tap
+    LONG_MS = 500       # a press held past this, within SLOP, is a long-press
+    SLOP_PX = 10        # movement under this (from the down anchor) is not a drag
+
+    def __init__(self):
+        self._active = False
+        self._x0 = self._y0 = 0
+        self._lx = self._ly = 0
+        self._t0 = 0.0
+        self._dragging = False
+        self._long_fired = False
+
+    def _end(self):
+        self._active = self._dragging = self._long_fired = False
+
+    def feed(self, touch, now):
+        out = []
+        if touch.kind == "down":
+            if self._active:
+                return out  # ghost / second contact
+            self._active = True
+            self._x0, self._y0 = touch.x, touch.y
+            self._lx, self._ly = touch.x, touch.y
+            self._t0 = now
+            self._dragging = self._long_fired = False
+            return out
+        if not self._active:
+            return out  # stray move/up with no contact
+        moved = max(abs(touch.x - self._x0), abs(touch.y - self._y0))
+        if touch.kind == "move":
+            if not self._dragging and moved > self.SLOP_PX:
+                self._dragging = True
+            if self._dragging:
+                out.append(Gesture("drag", touch.x, touch.y, touch.x - self._lx, touch.y - self._ly))
+                self._lx, self._ly = touch.x, touch.y
+            elif not self._long_fired and (now - self._t0) * 1000.0 >= self.LONG_MS:
+                self._long_fired = True
+                out.append(Gesture("long", self._x0, self._y0))
+            return out
+        if touch.kind == "up":
+            if self._dragging or moved > self.SLOP_PX:
+                out.append(Gesture("drag", touch.x, touch.y, touch.x - self._lx, touch.y - self._ly))
+            elif not self._long_fired and (now - self._t0) * 1000.0 <= self.TAP_MAX_MS:
+                out.append(Gesture("tap", self._x0, self._y0))
+            self._end()
+        return out
+
+
+class WhisplayTouch:
+    """Read the Goodix capacitive controller as evdev and emit logical-landscape Touch samples."""
+
+    profile = "whisplay"
+
+    def __init__(self, path=None, rotation="CW"):
+        self.rotation = rotation
+        self._slot = 0
+        self._px = self._py = 0
+        self._contact = False
+        self._fd = os.open(path or find_goodix(), os.O_RDONLY | os.O_NONBLOCK)
+
+    def poll(self, timeout):
+        """Touch samples that arrived within `timeout` seconds."""
+        if self._fd is None:
+            select.select([], [], [], timeout)
+            return []
+        ready, _, _ = select.select([self._fd], [], [], timeout)
+        if not ready:
+            return []
+        try:
+            data = os.read(self._fd, _EVENT.size * 64)
+        except BlockingIOError:
+            return []
+        except OSError:
+            data = b""
+        touches = []
+        btn = None       # frame-local BTN_TOUCH change
+        lift = False     # frame-local tracking-id release on slot 0
+        for off in range(0, len(data) - _EVENT.size + 1, _EVENT.size):
+            _, _, kind, code, value = _EVENT.unpack_from(data, off)
+            if kind == _EV_ABS:
+                if code == _ABS_MT_SLOT:
+                    self._slot = value
+                elif self._slot == 0:
+                    if code == _ABS_MT_POSITION_X:
+                        self._px = value
+                    elif code == _ABS_MT_POSITION_Y:
+                        self._py = value
+                    elif code == _ABS_MT_TRACKING_ID and value == -1:
+                        lift = True
+            elif kind == _EV_KEY and code == _BTN_TOUCH:
+                btn = value
+            elif kind == _EV_SYN and code == _SYN_REPORT:
+                sample = self._commit(btn, lift)
+                if sample is not None:
+                    touches.append(sample)
+                btn, lift = None, False
+        return touches
+
+    def _commit(self, btn, lift):
+        if btn == 1 and not self._contact:
+            self._contact = True
+            kind = "down"
+        elif (btn == 0 or lift) and self._contact:
+            self._contact = False
+            kind = "up"
+        elif self._contact:
+            kind = "move"
+        else:
+            return None
+        x, y = to_landscape(self._px, self._py, self.rotation)
+        return Touch(kind, x, y)
+
+    def flush(self):
+        """Discard samples queued while the app could not listen."""
+        if self._fd is None:
+            return
+        try:
+            while os.read(self._fd, _EVENT.size * 64):
+                pass
+        except OSError:
+            pass
+
+    def close(self):
+        if self._fd is not None:
+            try:
+                os.close(self._fd)
+            except OSError:
+                pass
+            self._fd = None
