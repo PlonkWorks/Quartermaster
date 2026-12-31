@@ -8,10 +8,11 @@ capacitive controller as a standard evdev device, mapped back into landscape coo
 import mmap
 import os
 import select
+import time
 import types
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from quartermaster.ui import display as _fb
 from quartermaster.ui.keys import EVENT as _EVENT  # kernel input_event: struct("llHHi")
@@ -342,3 +343,59 @@ class WhisplayTouch:
             except OSError:
                 pass
             self._fd = None
+
+
+# --- Bring-up diagnostic ----------------------------------------------------
+
+def _selftest_frame(w, h):
+    """A labelled landscape test frame: corner markers, title, and an up arrow."""
+    img = Image.new("RGB", (w, h), (12, 12, 28))
+    d = ImageDraw.Draw(img)
+    d.rectangle((1, 1, w - 2, h - 2), outline=(90, 90, 160))
+    m = 18
+    for cx, cy in ((0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)):
+        d.line((max(0, cx - m), cy, min(w - 1, cx + m), cy), fill=(255, 80, 80), width=3)
+        d.line((cx, max(0, cy - m), cx, min(h - 1, cy + m)), fill=(255, 80, 80), width=3)
+    d.text((w // 2 - 54, h // 2 - 20), "WHISPLAY SELF TEST", fill=(230, 230, 255))
+    d.text((w // 2 - 34, h // 2 + 2), "hold to exit", fill=(150, 150, 190))
+    ax, ay = w // 2, 40                     # up arrow = top of the landscape frame
+    d.line((ax, ay + 22, ax, ay), fill=(120, 220, 120), width=3)
+    d.line((ax - 10, ay + 10, ax, ay), fill=(120, 220, 120), width=3)
+    d.line((ax + 10, ay + 10, ax, ay), fill=(120, 220, 120), width=3)
+    return img
+
+
+def _overlay(base, touch, label):
+    """Copy the base frame and draw a crosshair at the touch point plus a status label."""
+    img = base.copy()
+    d = ImageDraw.Draw(img)
+    x, y = touch.x, touch.y
+    d.line((x - 16, y, x + 16, y), fill=(255, 255, 0), width=2)
+    d.line((x, y - 16, x, y + 16), fill=(255, 255, 0), width=2)
+    d.ellipse((x - 6, y - 6, x + 6, y + 6), outline=(255, 255, 0))
+    d.text((8, 8), label, fill=(255, 255, 0))
+    return img
+
+
+def run_selftest(display, touch, clock=time.monotonic):
+    """Blit a test frame, then track touch as a crosshair + gesture label; exit on a long-press.
+
+    Confirms framebuffer ownership, rotation direction, and the touch transform on real glass.
+    Does not close ``display`` or ``touch`` — the caller owns their lifetimes. ``clock`` is
+    injectable so the gesture timing is deterministic under test.
+    """
+    base = _selftest_frame(display.width, display.height)
+    display.show(base)
+    gestures = Gestures()
+    while True:
+        for sample in touch.poll(0.05):
+            now = clock()
+            label = "%s @ %d,%d" % (sample.kind, sample.x, sample.y)
+            done = False
+            for g in gestures.feed(sample, now):
+                label = "%s @ %d,%d" % (g.kind, g.x, g.y)
+                if g.kind == "long":
+                    done = True
+            display.show(_overlay(base, sample, label))
+            if done:
+                return
