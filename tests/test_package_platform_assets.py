@@ -152,6 +152,10 @@ def test_debian_package_keeps_standard_node_images_and_limits_scout_to_cardputer
         native = [member for member in contents if member.isfile()
                   and "/assets/sdr/receive-demod/" in member.name and member.name.endswith("/receive-demod")]
         assert len(native) == 3 and all(member.mode & 0o111 == 0o111 for member in native)
+        rtl = [member for member in contents if member.isfile() and "/assets/sdr/rtl-runtime/" in member.name]
+        tools = [member for member in rtl if "/bin/" in member.name]
+        assert len(tools) == 12 and all(member.mode & 0o777 == 0o755 for member in tools)
+        assert all(member.mode & 0o777 == 0o644 for member in rtl if member not in tools)
         shipped = {member.name.lstrip("./"): contents.extractfile(member).read()
                    for member in contents if member.isfile()}
         files = {name[len(prefix):]: data for name, data in shipped.items() if name.startswith(prefix)}
@@ -232,6 +236,8 @@ def test_r36max_zip_keeps_standard_node_images_and_omits_cardputer_scout(tmp_pat
         native = [info for info in bundle.infolist()
                   if "/assets/sdr/receive-demod/" in info.filename and info.filename.endswith("/receive-demod")]
         assert len(native) == 3 and all(info.external_attr >> 16 & 0o111 == 0o111 for info in native)
+        rtl = [info for info in bundle.infolist() if "/assets/sdr/rtl-runtime/" in info.filename and "/bin/" in info.filename]
+        assert len(rtl) == 12 and all(info.external_attr >> 16 & 0o111 == 0o111 for info in rtl)
         files = {name[len(prefix):]: bundle.read(name) for name in bundle.namelist() if name.startswith(prefix)}
     assert_node_assets({name[len("assets/node/"):]: data for name, data in files.items()
                         if name.startswith("assets/node/")}, cardputer=False)

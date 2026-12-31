@@ -114,7 +114,7 @@ def find_readsb(which=shutil.which):
 def find_rtl_adsb(which=shutil.which):
     if rtl_tools.configured():
         return rtl_tools.find("rtl_adsb", which) or ""
-    return _find("rtl_adsb", RTL_ADSB_PATHS, which)
+    return _find("rtl_adsb", RTL_ADSB_PATHS, lambda name: rtl_tools.find(name, which))
 
 
 def find_hackrf_tools(which=shutil.which):

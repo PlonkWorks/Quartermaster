@@ -38,6 +38,7 @@ def crlf_checkout(tmp_path, monkeypatch):
     # The real release also requires source-matched helpers. Keep their bytes
     # intact while exercising CRLF normalization for the C source separately.
     shutil.copytree(ROOT / "quartermaster/assets/sdr/receive-demod", assets / "sdr/receive-demod")
+    shutil.copytree(ROOT / "quartermaster/assets/sdr/rtl-runtime", assets / "sdr/rtl-runtime")
     native = source / "quartermaster/sdr/native/receive_demod.c"
     native.parent.mkdir(parents=True)
     native.write_bytes((ROOT / "quartermaster/sdr/native/receive_demod.c").read_bytes()

@@ -1,8 +1,10 @@
 """Select one complete RTL runtime without replacing the host's receiver library.
 
-Distribution tools remain the default. An explicit runtime never falls back to
-a different executable: a Stick check must describe the same driver as Listen.
-This lookup only checks local files and never opens a receiver.
+Distribution tools remain the default. The packaged runtime is chosen only while
+USB identifies a Blog V4L, whose tuner older distribution libraries cannot switch.
+An explicit runtime never falls back to a different executable: a Stick check must
+describe the same driver as Listen. This lookup only reads local files and USB
+descriptions in sysfs; it never opens a receiver.
 """
 
 from functools import lru_cache
@@ -12,6 +14,8 @@ import os
 from pathlib import Path
 import shutil
 
+from quartermaster.system import receive_demod, sticks
+
 ENVIRONMENT = "QUARTERMASTER_RTL_PREFIX"
 INVALID = "Selected RTL runtime is incomplete or changed. Check its installation."
 TOOLS = ("rtl_test", "rtl_fm", "rtl_adsb", "rtl_power")
@@ -19,6 +23,8 @@ SOURCE_COMMIT = "797f8143266d983c56d8f35d2d442527529dd8a5"
 LOADER_OVERRIDES = ("LD_LIBRARY_PATH", "LD_PRELOAD", "LD_AUDIT")
 MEMBERS = ("runtime.json", "lib/librtlsdr.so.0", *("bin/" + name for name in TOOLS))
 MAX_MEMBER_BYTES = 64 * 1024 * 1024
+BUNDLE = Path(__file__).resolve().parents[1] / "assets/sdr/rtl-runtime"
+SOURCE_ARCHIVE_SHA256 = "b8fcf0a681de349e363a48d7bddc2763a0aa41f224a6ec4352cc03de3c5a4eeb"
 
 
 def _signature(prefix):
@@ -77,16 +83,66 @@ def configured(environ=None):
     return ENVIRONMENT in (os.environ if environ is None else environ)
 
 
-def find(name, which=None, *, environ=None):
+def check_elf(raw, machine):
+    """Refuse a member built for another ABI before anything tries to run it."""
+    elf_class, elf_machine = receive_demod.MACHINES[machine]
+    if (len(raw) < 52 or raw[:4] != b"\x7fELF" or raw[4] != elf_class or raw[5] != 1
+            or int.from_bytes(raw[18:20], "little") != elf_machine):
+        raise ValueError("RTL runtime member has the wrong architecture")
+
+
+def bundled(*, root=None, machine=None, bits=None):
+    """The complete packaged runtime for this ABI, or None. Never downloads or builds."""
+    try:
+        machine = receive_demod.architecture(machine, bits)
+        prefix = (Path(root or BUNDLE) / machine).resolve(strict=True)
+        if _verified(prefix, _signature(prefix)):
+            return prefix
+        _verified.cache_clear()
+    except (OSError, ValueError, RuntimeError):
+        pass
+    return None
+
+
+def validate_package(root=None):
+    """Require every packaged ABI and its corresponding source, without executing foreign code."""
+    root = Path(root or BUNDLE)
+    if (not (root / "COPYING").is_file()
+            or _sha256(root / "rtl-sdr-2.0.3-source.tar.xz") != SOURCE_ARCHIVE_SHA256):
+        raise ValueError("Packaged RTL runtime lacks its license or corresponding source")
+    found = []
+    for machine in receive_demod.MACHINES:
+        prefix = bundled(root=root, machine=machine, bits=32 if machine == "armv7l" else 64)
+        if prefix is None:
+            raise ValueError("Packaged RTL runtime is incomplete or changed: " + machine)
+        for name in MEMBERS[1:]:
+            check_elf((prefix / name).read_bytes(), machine)
+        found.append(prefix)
+    return tuple(found)
+
+
+def _for_v4l(name, environ, attached):
+    """A packaged tool for an attached V4L; every other receiver keeps its current tools."""
+    if any(environ.get(key) for key in LOADER_OVERRIDES) or not any(sticks.v4l(item) for item in attached().values()):
+        return None
+    prefix = bundled()
+    return str(prefix / "bin" / name) if prefix else None
+
+
+def find(name, which=None, *, environ=None, attached=sticks.found):
     """Resolve a tool without mixing a selected runtime with system executables.
 
     The builder verifies library linkage before activation. Its bounded receipt
     and file hashes are checked once per unchanged file-metadata signature.
-"""
+    Without an explicit choice, an unusable packaged runtime leaves the system
+    tools in place; the V4L driver announcement is still required to receive.
+    """
     which = which or shutil.which
     environ = os.environ if environ is None else environ
-    if name not in TOOLS or not configured(environ):
+    if name not in TOOLS:
         return which(name)
+    if not configured(environ):
+        return _for_v4l(name, environ, attached) or which(name)
     if any(environ.get(key) for key in LOADER_OVERRIDES):
         return None
     try:

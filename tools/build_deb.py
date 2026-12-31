@@ -31,7 +31,9 @@ COPYRIGHT = ("Quartermaster\nCopyright (c) 2026 Valleytech Custom Solutions (You
              "Adult device names, services and maker data from the buttplug.io device list, Copyright (c) "
              "2016-2023 Nonpolynomial Labs, LLC (BSD-3-Clause).\n"
              "The LoveSpouse command advert from the Adult Toys app of Mayhem for the PortaPack "
-             "(GPL-2.0-or-later).\n\n")
+             "(GPL-2.0-or-later).\n"
+             "RTL-SDR tools and library 2.0.3 from Osmocom rtl-sdr (GPL-2.0-or-later), with their license and "
+             "corresponding source in quartermaster/assets/sdr/rtl-runtime.\n\n")
 UNITS = ("quartermaster-radio.socket", "quartermaster-radio.service")
 CARDPUTER_ONLY = frozenset(("nodes/scout_status.py", "nodes/scout_usb.py", "nodes/scout_gpio.py",
                             "nodes/scout_poll.py", "nodes/scout_port.py", "nodes/scout_managed.py", "nodes/scout_profile.py",
@@ -41,12 +43,13 @@ CARDPUTER_ONLY = frozenset(("nodes/scout_status.py", "nodes/scout_usb.py", "node
                             "system/cap_profile_client.py"))
 # The AppStore installs with plain dpkg when Depends are met, so anything left in Recommends would never arrive.
 # rtl-sdr brings rtl_adsb for aircraft, the stick's udev rules and the TV driver blacklist, and starts no service.
+# Its version varies by distribution. The app carries its own matched tools for the Blog V4L, which also need libusb-1.0.
 # usb-modeswitch turns adapters that first show a driver disc into Wi-Fi adapters. The firmware packages are the ones
 # the CardputerZero image already has. firmware-misc-nonfree is left out: the image lacks it, and the AppStore
 # never runs apt-get update, so asking for it could stop the whole install. The Hardware screen names it instead.
 # Both targets create the helper's dedicated nonlogin account with adduser.
 DEPENDS = ("python3 (>= 3.11), python3-pil, python3-numpy, python3-serial, python3-dbus, iw, iproute2, "
-           "ca-certificates, network-manager, adduser, bluez, alsa-utils, rtl-sdr, python3-spidev, "
+           "ca-certificates, network-manager, adduser, bluez, alsa-utils, rtl-sdr, libusb-1.0-0, python3-spidev, "
            "python3-smbus | python3-smbus2, python3-libgpiod, python3-cryptography, usb-modeswitch")
 WIFI_FIRMWARE = ("firmware-realtek", "firmware-mediatek", "firmware-atheros")
 
@@ -127,9 +130,10 @@ def app_ignore(pi):
 
 def build(out, target="cardputer"):
     sys.path.insert(0, str(HERE))
-    from quartermaster.system import receive_demod
+    from quartermaster.system import receive_demod, rtl_tools
     receive_demod.validate_package(root=HERE / "quartermaster/assets/sdr/receive-demod",
                                    source=HERE / "quartermaster/sdr/native/receive_demod.c")
+    rtl_tools.validate_package(HERE / "quartermaster/assets/sdr/rtl-runtime")
     manifest = json.loads((HERE / "app-builder.json").read_text(encoding="utf-8"))
     pkg, version = manifest["package_name"], manifest["version"]
     pi = target == "pi"
@@ -142,6 +146,8 @@ def build(out, target="cardputer"):
                         ignore=app_ignore(pi))
         # Cross-platform checkouts may lose executable bits on native assets.
         for native in (app_dir / "quartermaster/assets/sdr/receive-demod").glob("*/receive-demod"):
+            native.chmod(0o755)
+        for native in (app_dir / "quartermaster/assets/sdr/rtl-runtime").glob("*/bin/*"):
             native.chmod(0o755)
         if pi:
             support = app_dir / "tools"

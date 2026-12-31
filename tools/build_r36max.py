@@ -56,9 +56,10 @@ def add_wheels(bundle, wheels):
 
 def main():
     sys.path.insert(0, str(ROOT))
-    from quartermaster.system import receive_demod
+    from quartermaster.system import receive_demod, rtl_tools
     receive_demod.validate_package(root=ROOT / "quartermaster/assets/sdr/receive-demod",
                                    source=ROOT / "quartermaster/sdr/native/receive_demod.c")
+    rtl_tools.validate_package(ROOT / "quartermaster/assets/sdr/rtl-runtime")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, default=ROOT / "build", help="output directory")
     parser.add_argument("--wheels", type=Path, help="folder of Python wheels compatible with the handheld")
@@ -84,7 +85,8 @@ def main():
             bundle.write(ROOT / "LICENSE", BUNDLE / "LICENSE")
             for path, relative in files(ROOT / "quartermaster"):
                 destination = BUNDLE / "quartermaster" / relative
-                if relative.parts[:3] == ("assets", "sdr", "receive-demod") and relative.name == "receive-demod":
+                if (relative.parts[:3] == ("assets", "sdr", "receive-demod") and relative.name == "receive-demod"
+                        or relative.parts[:3] == ("assets", "sdr", "rtl-runtime") and relative.parent.name == "bin"):
                     info = ZipInfo(destination.as_posix())
                     info.create_system = 3
                     info.external_attr = 0o100755 << 16

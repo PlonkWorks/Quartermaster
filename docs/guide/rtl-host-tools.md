@@ -1,4 +1,4 @@
-# Optional RTL-SDR host tools for V4 and V4L
+# RTL-SDR host tools for V4 and V4L
 
 The RTL-SDR Blog V4L needs a library that understands its R828S tuner and RF input
 switching. An older library can open the receiver and deliver samples without
@@ -7,15 +7,26 @@ The manufacturer recommends updated Osmocom drivers for the V4L; see the
 [V4L guide](https://www.rtl-sdr.com/V4l/) and the
 [upstream V4L change](https://github.com/osmocom/rtl-sdr/commit/0204c9cfb1c5ff7bd64f466ce5b8fe53b40a636a).
 
-Quartermaster's normal package uses the distribution's `rtl-sdr` tools. Updating
-the app therefore does not necessarily update the receiver library. **Radio >
+Quartermaster carries a matched **Osmocom 2.0.3** runtime for the V4L. While USB
+identifies a connected Blog V4L, Stick, Listen, RTL aircraft reception and Spectrum
+use it automatically. There is nothing to install or select, and other apps keep
+their own tools. With any other receiver, including the V4, Quartermaster keeps
+using the distribution's `rtl-sdr` tools.
+
+The packaged runtime covers 64-bit ARM, 32-bit ARMv7 and x86-64 Linux with glibc
+2.34 or newer. The original Raspberry Pi Zero W has an ARMv6 processor, so it keeps
+the distribution's tools. If the packaged files are damaged, Quartermaster also
+returns to those tools and still asks for a confirmed V4L driver before it plays.
+Reception on a physical V4L has not been confirmed yet.
+
+**Radio >
 Stick** and **Radio > Listen** check the known model's announcement from their own
 running tool. A successful Stick check does not certify a different `rtl_fm` found
 elsewhere on the system.
 
-This optional procedure builds a separate matched runtime from **Osmocom 2.0.3**.
-It is for a host whose existing tools lack the required support. A working setup
-can retain its existing tools. There is no driver purge, firmware flash, global
+The rest of this page is optional. It builds a separate matched runtime from the
+same source, for a host the packaged one does not cover or for a V4 whose
+distribution tools are too old. A working setup can retain its existing tools. There is no driver purge, firmware flash, global
 library change, udev-rule change, background service or automatic installation.
 
 ## Prepare a native Linux build
@@ -132,6 +143,20 @@ launcher. To return to the previous tools, close the app and reopen it without
 this variable entirely; setting it to an empty string is an invalid explicit
 selection, not a return to defaults. Saved radio settings, Monitor choice, channel sharing and GPS
 settings are unaffected by runtime selection.
+
+## Rebuild the packaged runtimes
+
+Maintainers can reproduce the packaged files on Debian 13 with `cmake`,
+`pkg-config`, the ARM cross-compilers and `qemu-user`. Extract the Debian 12
+`libusb-1.0-0`, `libusb-1.0-0-dev` and `libudev1` packages for each architecture
+into `sysroots/arm64`, `sysroots/armhf` and `sysroots/amd64`, then run:
+
+```sh
+python3 tools/build_rtl_runtime_assets.py --sysroots sysroots
+```
+
+The upstream source, its license and the file hashes are kept beside the binaries
+in `quartermaster/assets/sdr/rtl-runtime`.
 
 ## Reception acceptance
 
