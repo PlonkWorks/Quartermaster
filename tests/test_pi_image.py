@@ -739,6 +739,15 @@ def test_the_radios_start_switched_on_and_the_image_sets_no_country():
     assert "Wi-Fi and Bluetooth start switched on. No Wi-Fi country is set" in script
 
 
+def test_the_image_build_requires_the_tri_band_drivers_firmware_and_country_rules():
+    script = (ROOT / "tools" / "build_image.sh").read_text(encoding="utf-8")
+    assert "for driver in mt7921u mt7925u; do" in script and 'modinfo -k "$kernel" -F name "$driver"' in script
+    for name in ("mediatek/WIFI_RAM_CODE_MT7961_1.bin", "mediatek/WIFI_MT7961_patch_mcu_1_2_hdr.bin",
+                 "mediatek/mt7925/WIFI_RAM_CODE_MT7925_1_1.bin", "mediatek/mt7925/WIFI_MT7925_PATCH_MCU_1_1_hdr.bin",
+                 "regulatory.db", "regulatory.db.p7s"):
+        assert name in script
+
+
 COUNTRY_NOTICE = IMAGE / "wifi_country_notice.sh"
 
 

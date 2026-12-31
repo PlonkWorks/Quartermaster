@@ -26,7 +26,13 @@ Regulatory information is read in the background and cached for up to a minute. 
 
 **Quartermaster's Settings > Country controls node and LoRa rules and some monitor planning. It does not set the Linux Wi-Fi regulatory domain.** On a DIY Raspberry Pi, use the operating system's Wi-Fi country configuration and select the country where the device is actually operating. Raspberry Pi OS provides this through its configuration tools, including `raspi-config` where installed. Other images may provide their own network settings.
 
-The global `00` domain is the world domain. It may leave some frequencies unavailable. Setting the correct country is a diagnostic step, not a guarantee: a self-managed driver or device firmware can impose its own restrictions. Do not select another country or disable the driver's regulatory controls to expose channels. See the [Raspberry Pi configuration documentation](https://www.raspberrypi.com/documentation/computers/configuration.html).
+The global `00` domain is the world domain. It may leave some frequencies unavailable. It has no 6 GHz rule, so **while no country is set, Linux keeps every 6 GHz channel off, whichever adapter you use**. In a check of the 1.5.14 DIY image's own kernel with a simulated radio, 0 of 60 6 GHz channels were enabled with no country, 59 with `US` and 24 with `DE`. On Raspberry Pi OS, log in and run this with your own country code in place of `US`:
+
+```sh
+sudo raspi-config nonint do_wifi_country US
+```
+
+It takes effect at once and stays after a restart. Some countries do not allow 6 GHz Wi-Fi. Setting the correct country is a diagnostic step, not a guarantee: a self-managed driver or device firmware can impose its own restrictions. Do not select another country or disable the driver's regulatory controls to expose channels. See the [Raspberry Pi configuration documentation](https://www.raspberrypi.com/documentation/computers/configuration.html).
 
 Linux distinguishes **disabled** channels from enabled channels marked **no IR** (no initiating radiation). Quartermaster excludes disabled frequencies and retains enabled passive-scan frequencies. The driver enforces whether a particular scan may transmit probes or must listen. A passive channel can take longer to discover a network; it should not be treated as unsupported merely because it has `no IR` in the driver report.
 

@@ -52,6 +52,9 @@ DEPENDS = ("python3 (>= 3.11), python3-pil, python3-numpy, python3-serial, pytho
            "ca-certificates, network-manager, adduser, bluez, alsa-utils, rtl-sdr, libusb-1.0-0, python3-spidev, "
            "python3-smbus | python3-smbus2, python3-libgpiod, python3-cryptography, usb-modeswitch")
 WIFI_FIRMWARE = ("firmware-realtek", "firmware-mediatek", "firmware-atheros")
+# Linux reads each country's channels from wireless-regdb. iw and NetworkManager only recommend it, and without it a
+# Wi-Fi country cannot turn 6 GHz on. Only the Pi package asks for it, because apt installs that one.
+PI_WIFI_RULES = "wireless-regdb"
 
 
 def write_linux_text(path, text):
@@ -210,7 +213,7 @@ def build(out, target="cardputer"):
         # Gh0st OS supplies firmware for a subset of USB adapters in its own package.
         depends = DEPENDS + ", " + ", ".join(pkg if pi else pkg + " | gh0st-wifi" for pkg in WIFI_FIRMWARE)
         if pi:
-            depends += ", python3-luma.lcd, python3-rpi-lgpio | python3-rpi.gpio, python3-gpiozero, python3-lgpio, sudo (>= 1.9.10)"
+            depends += ", " + PI_WIFI_RULES + ", python3-luma.lcd, python3-rpi-lgpio | python3-rpi.gpio, python3-gpiozero, python3-lgpio, sudo (>= 1.9.10)"
         write_linux_text(control / "control",
             "Package: %s\nVersion: %s\nArchitecture: all\nMaintainer: %s\nInstalled-Size: %d\n"
             "Depends: %s\n%sSection: %s\nPriority: optional\n"

@@ -117,6 +117,7 @@ def test_pi_installer_contains_both_profiles_and_an_unprivileged_launcher(tmp_pa
             "python3-rpi-lgpio | python3-rpi.gpio"} <= set(depends)
     assert {"firmware-realtek", "firmware-mediatek", "firmware-atheros"} <= set(depends)
     assert "gh0st-wifi" not in meta
+    assert "wireless-regdb" in depends  # Without the country rules Linux keeps every 6 GHz channel off.
     stage = tmp_path / "unpack"
     subprocess.run(["dpkg-deb", "--raw-extract", str(deb), str(stage)], check=True)
     launcher = stage / "usr/bin/quartermaster"
