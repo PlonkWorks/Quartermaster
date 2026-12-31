@@ -64,6 +64,40 @@ def test_importing_whisplay_pulls_no_optional_dep():
     assert subprocess.run([sys.executable, "-c", code]).returncode == 0
 
 
+class _OpenableDisplay:
+    """Constructs fine (framebuffer opened); records whether it was closed."""
+    instances = []
+
+    def __init__(self):
+        self.closed = False
+        _OpenableDisplay.instances.append(self)
+
+    def close(self):
+        self.closed = True
+
+
+def _raise_oserror(*args, **kwargs):
+    raise OSError("no Goodix touchscreen found")
+
+
+def test_selftest_touch_failure_returns_2_and_closes_the_display(monkeypatch):
+    # Goodix absent (or compositor holds the DRM master): WhisplayDisplay opens, WhisplayTouch
+    # raises. main() must report cleanly (return 2) and not leak the opened framebuffer.
+    _OpenableDisplay.instances = []
+    ran = []
+    monkeypatch.setattr("quartermaster.ui.whisplay.WhisplayDisplay", _OpenableDisplay)
+    monkeypatch.setattr("quartermaster.ui.whisplay.WhisplayTouch", _raise_oserror)
+    monkeypatch.setattr("quartermaster.ui.whisplay.run_selftest", lambda *a, **k: ran.append(True))
+    assert main(["--display", "whisplay", "--selftest"]) == 2   # clean exit, not a traceback
+    assert _OpenableDisplay.instances[-1].closed is True          # opened framebuffer released
+    assert ran == []                                             # never got to the diagnostic
+
+
+def test_selftest_display_failure_returns_2(monkeypatch):
+    monkeypatch.setattr("quartermaster.ui.whisplay.WhisplayDisplay", _raise_oserror)
+    assert main(["--display", "whisplay", "--selftest"]) == 2
+
+
 def test_run_selftest_draws_frame_and_exits_on_long():
     disp = _RecordingDisplay()
     touch = _ScriptedTouch([[Touch("down", 100, 100)], [Touch("move", 100, 100)]])

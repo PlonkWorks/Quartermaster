@@ -99,6 +99,31 @@ def main(argv=None, *, scout_profile=None):
     if args.selftest and args.display != "whisplay":
         print("--selftest is only available with --display whisplay.", file=sys.stderr)
         return 2
+    if args.display == "whisplay":
+        # A self-contained bring-up diagnostic that creates no files, so it runs before the
+        # process umask / PATH setup the real app flow needs. The full touch UI lands in Phase 2.
+        if not args.selftest:
+            print("The whisplay profile currently supports --selftest only "
+                  "(the full touch UI lands in Phase 2).", file=sys.stderr)
+            return 2
+        from quartermaster.ui.whisplay import WhisplayDisplay, WhisplayTouch, run_selftest
+        try:
+            display = WhisplayDisplay()
+            try:
+                touch = WhisplayTouch()
+            except BaseException:
+                display.close()
+                raise
+        except (OSError, ImportError) as exc:
+            # Absent Goodix, non-32bpp fb, or the compositor still holding the DRM master.
+            print("Cannot open %s display or controls: %s" % (args.display, exc), file=sys.stderr)
+            return 2
+        try:
+            run_selftest(display, touch)
+        finally:
+            touch.close()
+            display.close()
+        return 0
     os.umask(0o077)
     # iw and the other radio tools live in /usr/sbin. The launcher's PATH has it, but a login shell's PATH on
     # Raspberry Pi OS does not, and without it a `quartermaster` started from a terminal finds no Wi-Fi bands
@@ -110,20 +135,6 @@ def main(argv=None, *, scout_profile=None):
     from quartermaster.system import config, hardware, topboard
     if args.version:
         print(__version__)
-        return 0
-    if args.display == "whisplay":
-        if not args.selftest:
-            print("The whisplay profile currently supports --selftest only "
-                  "(the full touch UI lands in Phase 2).", file=sys.stderr)
-            return 2
-        from quartermaster.ui.whisplay import WhisplayDisplay, WhisplayTouch, run_selftest
-        display = WhisplayDisplay()
-        touch = WhisplayTouch()
-        try:
-            run_selftest(display, touch)
-        finally:
-            touch.close()
-            display.close()
         return 0
     cardputer = args.display == "cardputer"
     handheld = args.display == "r36max"
