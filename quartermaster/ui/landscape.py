@@ -10,7 +10,7 @@ native 640x480, reusing the same widget vocabulary (``rows``/``listing``/``parag
 
 from PIL import Image
 
-from quartermaster.ui import screens
+from quartermaster.ui import icons, screens
 from quartermaster.ui.gfx import (FAINT, GOLD, LINE, MUTED, SURFACE, SURFACE_2, TEXT, Canvas, font,
                                   H as PANEL_LOGICAL_H, W as PANEL_LOGICAL_W)
 from quartermaster.ui.keys import Key
@@ -223,6 +223,49 @@ class LandscapeUI:
             entries.append((str(label), str(value), color))
         return self.rows(c, entries)
 
+    # --- Home tile grid ----------------------------------------------------
+
+    HOME_COLUMNS = 4
+    HOME_BAND = 150             # px reserved below the grid (out of scope for 2a)
+    HOME_GAP = 8
+
+    def home_tiles(self):
+        """The 8 Home tile rects: a 4-wide grid anchored under the status bar, band below."""
+        cols, gap = self.HOME_COLUMNS, self.HOME_GAP
+        tw = (self.size - 2 * self.edge - gap * (cols - 1)) // cols
+        th = (self.bottom - self.HOME_BAND - self.top - gap) // 2
+        rects = []
+        for i in range(8):
+            x = self.edge + (i % cols) * (tw + gap)
+            y = self.top + (i // cols) * (th + gap)
+            rects.append((x, y, x + tw, y + th))
+        return rects
+
+    def home_tile_at(self, x, y):
+        """The Home tile index under a point, or ``None``. Fixed geometry — always 8 tiles."""
+        for i, (x0, y0, x1, y1) in enumerate(self.home_tiles()):
+            if x0 <= x <= x1 and y0 <= y <= y1:
+                return i
+        return None
+
+    def home(self, c, app, screen):
+        """Faithful 2x of home.py's tile grid; no resting cursor (touch acts directly)."""
+        letter_face = font("monob", 16)
+        label_face, sub_face = self.bold, font("mono", 16)
+        for i, (x0, y0, x1, y1) in enumerate(self.home_tiles()):
+            letter, label, icon = screen.TILES[i]
+            text, color = screen.subtitle(label, app)
+            live = (label == "Wardrive" and app.wardriving) or (label == "Recon" and app.recon_running)
+            c.rect((x0, y0, x1, y1), fill=SURFACE, outline=LINE, radius=10)
+            size = 52 if icon == "node" else 36
+            inset = 14
+            icons.draw(c, "record" if live and label == "Wardrive" else icon, x0 + inset, y0 + inset, size,
+                       color if live else TEXT)
+            c.text((x1 - 12, y0 + 10), letter, letter_face, FAINT, anchor="ra")
+            face = label_face if c.text_width(label, label_face) <= (x1 - x0) - 20 else self.small
+            c.ui_text((x0 + 14, y0 + 62), label, face, TEXT, width=(x1 - x0) - 20)
+            c.ui_text((x0 + 14, y0 + 90), text, sub_face, color, width=(x1 - x0) - 20)
+
     # --- render dispatch ---------------------------------------------------
 
     def canvas(self):
@@ -253,7 +296,10 @@ class LandscapeUI:
         self._forget_rows()         # this frame's rows() calls re-record what is drawn
         c = self.canvas()
         self.heading(c, app, screen)
-        if isinstance(screen, screens.Details):
+        if isinstance(screen, screens.Home):
+            self.home(c, app, screen)
+            self.last_path = "home"
+        elif isinstance(screen, screens.Details):
             self.details(c, app, screen)
             self.last_path = "details"
         elif hasattr(screen, "square"):

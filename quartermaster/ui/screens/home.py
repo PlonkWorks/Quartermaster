@@ -132,6 +132,24 @@ class Home(Screen):
             c.ui_text((x + 7, y + 32), label, face, TEXT, width=tw - 10)
             c.ui_text((x + 7, y + 48), text, font("mono", 8), color, width=tw - 10)
 
+    def touch(self, event, app):
+        """Whisplay: tap a tile to open it, the Start/Stop footer verb to toggle wardrive,
+        BACK to quit. Other gestures are declined."""
+        ui = getattr(app, "landscape", None)
+        if event.kind != "tap" or ui is None:
+            return False
+        if ui.back_at(event.x, event.y):
+            app.ask_quit()
+            return True
+        if ui.footer_at(event.x, event.y) == "Space":
+            app.ask_stop_wardrive() if app.wardriving else app.start_wardrive()
+            return True
+        i = ui.home_tile_at(event.x, event.y)
+        if i is not None:
+            app.open(self.TILES[i][1])
+            return True
+        return False
+
     def handle(self, key, app):
         count = len(self.TILES)
         if key.name in ("LEFT", "RIGHT"):
