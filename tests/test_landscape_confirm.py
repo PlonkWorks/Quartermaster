@@ -71,6 +71,17 @@ def test_tapping_cancel_pops_without_firing():
     assert app.popped == 1
 
 
+def test_confirm_is_a_centered_card_not_full_bleed():
+    # A modal reads as a card floating over the UI, inset from every edge — not a screen takeover.
+    ui = LandscapeUI()
+    ui.render(ConfirmApp(build([], extra=True)))
+    cx0, cy0, cx1, cy1 = ui._confirm_card
+    assert cx0 > ui.edge and cx1 < ui.size - ui.edge      # inset left/right
+    assert cy0 > ui.top and cy1 < ui.bottom               # inset top/bottom (inside the chrome)
+    for _, (bx0, by0, bx1, by1) in ui._confirm_buttons:   # every button lives inside the card
+        assert cx0 <= bx0 and bx1 <= cx1 and cy0 <= by0 and by1 <= cy1
+
+
 def test_tapping_the_risky_extra_fires_extra_not_the_action():
     ui, fired = LandscapeUI(), []
     app = ConfirmApp(build(fired, extra=True))
