@@ -8,7 +8,7 @@ native 640x480, reusing the same widget vocabulary (``rows``/``listing``/``parag
 ``handle(key, app)`` path is untouched and other profiles never build a ``LandscapeUI``.
 """
 
-from quartermaster.ui.gfx import LINE, MUTED, SURFACE, SURFACE_2, TEXT, font
+from quartermaster.ui.gfx import FAINT, LINE, MUTED, SURFACE, SURFACE_2, TEXT, font
 
 
 class LandscapeUI:
@@ -94,3 +94,79 @@ class LandscapeUI:
             if x0 <= x <= x1 and y0 <= y <= y1:
                 return key
         return None
+
+    # --- list widgets (SquareUI-compatible signatures) ---------------------
+
+    def scroll_by(self, dy, count):
+        """Advance the scroll by whole rows from a drag delta and clamp.
+
+        Standard touch model: a finger moving up (``dy < 0``) reveals later rows, so
+        ``top_row`` grows. ``count`` is the total number of entries.
+        """
+        limit = max(0, count - self.visible_count())
+        self.top_row = max(0, min(self.top_row + (-dy) // self.row, limit))
+
+    def rows(self, c, entries, selected=None, start=None, bottom=None):
+        """Draw the visible slice of ``entries`` (str or ``(label, value, tint)``).
+
+        Faithful 2x Cardputer row style; a scrollbar when the list overflows the region.
+        No resting cursor (``selected`` is accepted for signature-compatibility and does
+        not draw a highlight — touch acts directly). Returns the entries drawn.
+        """
+        top = self.top if start is None else start
+        end = self.bottom if bottom is None else bottom
+        count = max(1, (end - top) // self.row)
+        self.top_row = max(0, min(self.top_row, max(0, len(entries) - count)))
+        drawn = []
+        for vis, i in enumerate(range(self.top_row, min(self.top_row + count, len(entries)))):
+            entry = entries[i]
+            name, value, tint = (entry, "", MUTED) if isinstance(entry, str) else entry
+            y = top + vis * self.row
+            room = self.size - 2 * self.edge - 12
+            if value:
+                value = str(value)
+                c.text_right(self.size - self.edge - 8, y + (self.row - self.small.size) // 2, value, self.small, tint)
+                room -= int(c.text_width(value, self.small)) + 8
+            c.text((self.edge + 8, y + (self.row - self.body.size) // 2), name, self.body, TEXT, width=room)
+            drawn.append(entry)
+        if len(entries) > count:
+            self._scrollbar(c, len(entries), count, top)
+        return drawn
+
+    def _scrollbar(self, c, total, count, top):
+        x = self.size - self.edge + 1
+        y0, y1 = top, top + count * self.row
+        c.line((x, y0, x, y1), fill=LINE)
+        span = y1 - y0
+        height = max(12, span * count // total)
+        y = y0 + (span - height) * self.top_row // max(1, total - count)
+        c.rect((x - 2, y, x + 1, y + height), fill=MUTED, radius=1)
+
+    def paragraph(self, c, text, y, color=TEXT, end=None, face=None, offset=0):
+        """A wrapped text block; returns the next y."""
+        face = face or self.body
+        line_h = face.size + 4
+        end = self.bottom if end is None else end
+        lines = c.wrap(str(text), self.size - 2 * self.edge, face)
+        visible = max(1, (end - y) // line_h)
+        first = min(offset, max(0, len(lines) - visible))
+        for line in lines[first:first + visible]:
+            c.text((self.edge, y), line, face, color)
+            y += line_h
+        return y
+
+    def listing(self, c, entries, selected, note="", tint=FAINT):
+        """A list with a one/two-line detail band about the selected row under it."""
+        band = 0
+        if note:
+            band = min(2, len(c.wrap(note, self.size - 2 * self.edge, self.small))) * (self.small.size + 4) + 6
+        drawn = self.rows(c, entries, selected, bottom=self.bottom - band)
+        if note:
+            self.paragraph(c, note, self.bottom - band + 3, color=tint, face=self.small)
+        return drawn
+
+    def empty_state(self, c, title, detail):
+        """What an empty list says."""
+        c.empty = (title, detail)
+        y = self.paragraph(c, title, self.top + 8, color=TEXT, face=self.bold)
+        self.paragraph(c, detail, y + 4, color=MUTED, face=self.small)
