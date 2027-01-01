@@ -4,6 +4,7 @@ build/
 .pytest_cache/
 tests/vendor/
 
-# SDD / superpowers process docs — never into the public tree
-docs/superpowers/
+# SDD / superpowers scratch workspace — never into the public tree
 .superpowers/
+# docs/superpowers/ IS tracked (design + plan docs). SCRUB machine details
+# (hostnames, home paths, private project names) before committing — public repo.
