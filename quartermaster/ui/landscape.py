@@ -12,9 +12,10 @@ from PIL import Image
 
 from quartermaster.system.language import message as ui_message
 from quartermaster.ui import icons, screens
-from quartermaster.ui.gfx import (FAINT, GOLD, LINE, MUTED, RED, SURFACE, SURFACE_2, TEXT, Canvas, font,
+from quartermaster.ui.gfx import (FAINT, GOLD, GOLD_INK, LINE, MUTED, RED, SURFACE, SURFACE_2, TEXT, Canvas, font,
                                   H as PANEL_LOGICAL_H, W as PANEL_LOGICAL_W)
 from quartermaster.ui.keys import Key
+from quartermaster.ui.screens.base import WHITE
 
 
 class LandscapeUI:
@@ -42,6 +43,7 @@ class LandscapeUI:
         self._drawn = []            # the entries rows() last painted, for arm-time identity capture
         self._drawn_from = 0        # absolute index of _drawn[0]
         self._scroll_accum = 0      # sub-row drag pixels carried between samples
+        self._confirm_buttons = []  # (choice, rect) of each drawn Confirm button (hit-test bound)
         self.last_path = None       # which render path ran last (for tests/diagnostics)
 
     def _forget_rows(self):
@@ -50,6 +52,7 @@ class LandscapeUI:
         self._row_start = self.top
         self._rows_drawn = 0
         self._drawn = []
+        self._confirm_buttons = []
 
     def sync(self, screen):
         """Reset per-screen state when the screen changes (mirrors SquareUI.sync)."""
@@ -328,6 +331,46 @@ class LandscapeUI:
         self.paragraph(c, text, self.top + 8, color=GOLD, face=self.bold)
         return c.image
 
+    # --- Confirm modal (full-screen; tap a choice to fire it) --------------
+
+    def confirm(self, c, app, screen):
+        """A full-screen question with one big button per choice; a tap fires that choice.
+
+        Quartermaster modals are full-screen, not overlays, so this draws the whole panel.
+        The narrow Cardputer collapses a 3-way Confirm into a single cycling cap (square.py);
+        at 640 wide every choice is its own target, so touch never has to cycle. Each button's
+        rect is recorded for ``confirm_at()`` — the one source for both the draw and the hit-test.
+        """
+        labels = screen.labels
+        x0, x1 = self.edge, self.size - self.edge
+        c.text((x0 + 8, self.top + 6), screen.title, self.bold, TEXT, width=x1 - x0 - 16)
+        y = self.top + 14 + self.bold.size
+        for line in c.wrap(screen.words, x1 - x0 - 16, self.small)[:6]:
+            c.text((x0 + 8, y), line, self.small, MUTED)
+            y += self.small.size + 8
+        by1, gap = self.bottom - 10, 10
+        by0 = by1 - 60
+        width = (x1 - x0 - gap * (len(labels) - 1)) // len(labels)
+        buttons = []
+        for i, label in enumerate(labels):
+            x = x0 + i * (width + gap)
+            selected = i == screen.choice
+            risky = i == 2 or (screen.danger and i == 1)
+            fill = (RED if risky else GOLD) if selected else SURFACE_2
+            ink = (WHITE if risky else GOLD_INK) if selected else TEXT
+            face = self.bold if c.text_width(label, self.bold) <= width - 16 else self.small
+            c.rect((x, by0, x + width, by1), fill=fill, outline=LINE, radius=10)
+            c.text((x + width / 2, (by0 + by1) / 2), label, face, ink, width=width - 12, anchor="mm")
+            buttons.append((i, (x, by0, x + width, by1)))
+        self._confirm_buttons = buttons
+
+    def confirm_at(self, x, y):
+        """The choice index of the Confirm button under a point, or ``None``."""
+        for i, (x0, y0, x1, y1) in self._confirm_buttons:
+            if x0 <= x <= x1 and y0 <= y <= y1:
+                return i
+        return None
+
     def interim(self, c, app, screen):
         """Not-yet-native screens: an explicit 2x scale of their own 320x170 render, marked."""
         source = Canvas()
@@ -356,6 +399,9 @@ class LandscapeUI:
         elif isinstance(screen, screens.Settings):
             self.settings(c, app, screen)
             self.last_path = "settings"
+        elif isinstance(screen, screens.Confirm):
+            self.confirm(c, app, screen)
+            self.last_path = "confirm"
         elif hasattr(screen, "square"):
             screen.square(self, c, app)     # reuse the screen's widget-pure body, unmodified
             self.last_path = "square"
@@ -419,6 +465,15 @@ class LandscapeUI:
                 # Hints carry display labels ("OK", "Esc", "Space"); dispatch the canonical key
                 # name so the button is not inert (Key("OK") != "ENTER").
                 screen.handle(Key(self.FOOTER_KEYS.get(verb, verb)), app)
+                return
+            if isinstance(screen, screens.Confirm):
+                # A tap on a choice fires it directly (set choice, send ENTER) — the same
+                # pop+fire path the keyboard takes, minus the L/R cycling. A tap on empty
+                # dialog space does nothing; BACK/footer above still cancel.
+                j = self.confirm_at(gesture.x, gesture.y)
+                if j is not None:
+                    screen.choice = j
+                    screen.handle(Key("ENTER"), app)
                 return
             i = self.row_at(gesture.x, gesture.y)        # None unless a drawn row was hit
             if i is not None:
