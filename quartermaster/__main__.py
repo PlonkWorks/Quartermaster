@@ -99,13 +99,9 @@ def main(argv=None, *, scout_profile=None):
     if args.selftest and args.display != "whisplay":
         print("--selftest is only available with --display whisplay.", file=sys.stderr)
         return 2
-    if args.display == "whisplay":
+    if args.display == "whisplay" and args.selftest:
         # A self-contained bring-up diagnostic that creates no files, so it runs before the
-        # process umask / PATH setup the real app flow needs. The full touch UI lands in Phase 2.
-        if not args.selftest:
-            print("The whisplay profile currently supports --selftest only "
-                  "(the full touch UI lands in Phase 2).", file=sys.stderr)
-            return 2
+        # process umask / PATH setup the real app flow needs. The full touch UI runs past here.
         from quartermaster.ui.whisplay import WhisplayDisplay, WhisplayTouch, run_selftest
         try:
             display = WhisplayDisplay()
@@ -138,6 +134,7 @@ def main(argv=None, *, scout_profile=None):
         return 0
     cardputer = args.display == "cardputer"
     handheld = args.display == "r36max"
+    whisplay = args.display == "whisplay"
     cfg = config.load()
     if args.pi_aio_config and (cardputer or handheld):
         print("The Pi AIO profile is only available on Waveshare DIY builds.", file=sys.stderr)
@@ -149,7 +146,7 @@ def main(argv=None, *, scout_profile=None):
         from quartermaster.system import cap_startup
         cap_startup_reason = cap_startup.begin(probe=args.probe, cfg=cfg)
     aio = None
-    if not cardputer and not handheld:
+    if not cardputer and not handheld and not whisplay:
         from quartermaster.system import pi_aio
         try:
             if args.pi_aio_config:
@@ -241,6 +238,7 @@ def main(argv=None, *, scout_profile=None):
         cfg["gps_source"] = "auto"  # A setting carried over from a Cardputer's Cap / Grove connector.
     linked_hat = not cardputer and not handheld and "QUARTERMASTER_HAT_FD" in os.environ
     preserve_cap_frame = False
+    touch = None
     with ExitStack() as cleanup:
         try:
             if cardputer:
@@ -253,6 +251,13 @@ def main(argv=None, *, scout_profile=None):
             elif handheld:
                 from quartermaster.ui.r36max import HandheldIO
                 display = keyboard = HandheldIO()
+            elif whisplay:
+                from quartermaster.ui.whisplay import NoKeyboard, WhisplayDisplay, WhisplayTouch
+                display = WhisplayDisplay()
+                cleanup.callback(display.close)
+                touch = WhisplayTouch()
+                cleanup.callback(touch.close)
+                keyboard = NoKeyboard()
             elif linked_hat:
                 from quartermaster.ui.hat_link import HatLink
                 display = keyboard = HatLink(args.display)
@@ -274,11 +279,11 @@ def main(argv=None, *, scout_profile=None):
             print("Cannot open %s display or controls: %s" % (args.display, exc), file=sys.stderr)
             return 2
         intro = None
-        if not cardputer and not handheld and cfg.get("hat_rotation", 0):
+        if not cardputer and not handheld and not whisplay and cfg.get("hat_rotation", 0):
             from quartermaster.ui.orientation import apply
             apply(display, keyboard, cfg["hat_rotation"])
         # SDL display calls stay on the main thread, including any splash frames.
-        if not handheld and not args.no_splash and cfg.get("splash", True):
+        if not handheld and not whisplay and not args.no_splash and cfg.get("splash", True):
             from quartermaster.ui.splash import Intro
             intro = Intro(display, None if cardputer else display.width)
             cleanup.callback(intro.stop)
@@ -346,7 +351,7 @@ def main(argv=None, *, scout_profile=None):
             cap = sx1262.AioCap(enabled=True, wiring_ready=aio.ready, tcxo_voltage=aio.tcxo_voltage)
         app = App(display, keyboard, gps, cfg, root=DEFAULT_ROOT, splash=not args.no_splash, intro=intro,
                   hw=HardwareWatch(gps_ports=gps_ports, **watch),
-                  cap=cap,
+                  cap=cap, touch=touch,
                   updates=None if handheld else updates, **extra)
         app._update_restart = (args.display, args.pi_aio_config)
         wigle.prune_empty(app.logs_dir)

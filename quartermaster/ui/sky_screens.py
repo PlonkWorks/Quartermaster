@@ -476,6 +476,14 @@ class Captures(Screen, ListMixin):
         app.dirty = True
         app.toast(ui_message("Capture deleted") if gone else ui_message("The capture could not be deleted"), GOLD if gone else RED)
 
+    def delete_row(self, i, app):
+        """Swipe-to-delete: delete capture i, the D path's action minus the dialog."""
+        entries = self.entries()
+        if not 0 <= i < len(entries):
+            return False
+        self.delete(app, entries[i])
+        return True
+
     def handle(self, key, app):
         if key == "U":
             from quartermaster.ui.screens.logs import Logs

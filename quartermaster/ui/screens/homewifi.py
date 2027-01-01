@@ -171,6 +171,21 @@ class HomeWifi(Screen, ListMixin):
             self.ask_password(app, ssid, network["security"])
         return True
 
+    def delete_row(self, i, app):
+        """Swipe-to-delete: forget the saved network in row i — the D path's action minus the dialog.
+        Only our own saved networks are deletable, and never while a wardrive refuses Wi-Fi changes."""
+        if self.why_not(app):
+            return False
+        service = self.service(app)
+        listed = rows(service.view)
+        if not 0 <= i < len(listed):
+            return False
+        saved = listed[i][3]
+        if saved is None or not saved["ours"]:
+            return False
+        service.forget(saved)
+        return True
+
     @staticmethod
     def ask_password(app, ssid, security, hidden=False):
         if not ssid:

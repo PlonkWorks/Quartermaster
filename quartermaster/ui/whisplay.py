@@ -217,6 +217,7 @@ class Gestures:
     TAP_MAX_MS = 300    # a press shorter than this, within SLOP, is a tap
     LONG_MS = 500       # a press held past this, within SLOP, is a long-press
     SLOP_PX = 10        # movement under this (from the down anchor) is not a drag
+    ARM_COMMIT_PX = 60  # horizontal travel from the arm anchor that commits an armed swipe
 
     def __init__(self):
         self._active = False
@@ -225,9 +226,10 @@ class Gestures:
         self._t0 = 0.0
         self._dragging = False
         self._long_fired = False
+        self._armed = False
 
     def _end(self):
-        self._active = self._dragging = self._long_fired = False
+        self._active = self._dragging = self._long_fired = self._armed = False
 
     def feed(self, touch, now):
         out = []
@@ -244,17 +246,25 @@ class Gestures:
             return out  # stray move/up with no contact
         moved = max(abs(touch.x - self._x0), abs(touch.y - self._y0))
         if touch.kind == "move":
+            if self._armed:
+                # Once armed by a long-press, stream the live horizontal offset from the anchor.
+                out.append(Gesture("armed", touch.x, touch.y, touch.x - self._x0, touch.y - self._y0))
+                return out
             if not self._dragging and moved > self.SLOP_PX:
                 self._dragging = True
             if self._dragging:
                 out.append(Gesture("drag", touch.x, touch.y, touch.x - self._lx, touch.y - self._ly))
                 self._lx, self._ly = touch.x, touch.y
             elif not self._long_fired and (now - self._t0) * 1000.0 >= self.LONG_MS:
-                self._long_fired = True
+                self._long_fired = self._armed = True
                 out.append(Gesture("long", self._x0, self._y0))
             return out
         if touch.kind == "up":
-            if self._dragging or moved > self.SLOP_PX:
+            if self._armed:
+                dx = touch.x - self._x0
+                kind = "armed_commit" if abs(dx) >= self.ARM_COMMIT_PX else "armed_cancel"
+                out.append(Gesture(kind, touch.x, touch.y, dx, touch.y - self._y0))
+            elif self._dragging or moved > self.SLOP_PX:
                 out.append(Gesture("drag", touch.x, touch.y, touch.x - self._lx, touch.y - self._ly))
             elif not self._long_fired and (now - self._t0) * 1000.0 <= self.TAP_MAX_MS:
                 out.append(Gesture("tap", self._x0, self._y0))
@@ -343,6 +353,22 @@ class WhisplayTouch:
             except OSError:
                 pass
             self._fd = None
+
+
+class NoKeyboard:
+    """Placeholder keyboard for the touch-only whisplay profile: it never reports a key.
+
+    The app loop calls ``keyboard.poll(timeout)`` every step; on whisplay the touch device
+    does the waiting, so this returns at once and leaves the loop's pacing to the touch poll.
+    """
+
+    profile = "whisplay"
+
+    def poll(self, timeout):
+        return []
+
+    def close(self):
+        pass
 
 
 # --- Bring-up diagnostic ----------------------------------------------------

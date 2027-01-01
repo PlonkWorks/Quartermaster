@@ -64,7 +64,7 @@ def test_handheld_entry_opens_selected_hat_and_closes_it_on_exit(profile, monkey
     monkeypatch.setattr(hardware, "gps_candidates", find_ports)
     seen = []
 
-    def create(display, keyboard, gps, cfg, *, root, splash, hw, cap, updates, intro):
+    def create(display, keyboard, gps, cfg, *, root, splash, hw, cap, updates, intro, touch=None):
         assert display is panel and keyboard is buttons
         assert Path.cwd() == original_dir and opened_from[0].is_dir()
         assert gps.mode == "auto" and not gps.rails.paths and not cap.cardputer
@@ -72,6 +72,7 @@ def test_handheld_entry_opens_selected_hat_and_closes_it_on_exit(profile, monkey
         assert gps.candidates() == ports
         find_ports.assert_called_once_with(cardputer=False)
         assert updates is updates_check.check_pi and not splash and intro is None
+        assert touch is None                        # a waveshare HAT profile has no touch device
         instance = Mock(logs_dir=tmp_path, _update_target=None)
         seen.append(instance)
         return instance

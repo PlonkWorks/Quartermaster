@@ -1,0 +1,427 @@
+"""Native 640x480 landscape UI for the ``whisplay`` touch profile.
+
+Sibling of :mod:`quartermaster.ui.square`'s ``SquareUI``. The landscape screens' own
+``render()`` methods are hard-wired to the module-global ``gfx.W, gfx.H = 320, 170`` and
+cannot draw into a larger canvas, so this class reimplements the layout at the panel's
+native 640x480, reusing the same widget vocabulary (``rows``/``listing``/``paragraph``/
+``details``) the screens already speak. Touch is an additive event; the keyboard
+``handle(key, app)`` path is untouched and other profiles never build a ``LandscapeUI``.
+"""
+
+from PIL import Image
+
+from quartermaster.system.language import message as ui_message
+from quartermaster.ui import icons, screens
+from quartermaster.ui.gfx import (FAINT, GOLD, LINE, MUTED, RED, SURFACE, SURFACE_2, TEXT, Canvas, font,
+                                  H as PANEL_LOGICAL_H, W as PANEL_LOGICAL_W)
+from quartermaster.ui.keys import Key
+
+
+class LandscapeUI:
+    """Lay the app out at native 640x480 and own the shared row geometry (draw + hit-test)."""
+
+    def __init__(self, size=640, height=480):
+        self.size = size            # panel width (logical landscape)
+        self.height = height        # panel height
+        self.top = 40               # first row y — below the native-2x status bar
+        self.bottom = height - 40   # last usable y — above the pinned footer
+        self.row = 30               # 2x the Cardputer list row; tuned on glass (HIL)
+        self.edge = 8               # list left/right inset (right inset = scrollbar gutter)
+        self.body = font("ui", 22)
+        self.small = font("ui", 18)
+        self.bold = font("bold", 22)
+        self.screen = None
+        self.top_row = 0            # scroll offset, in whole entries
+        self._footer_buttons = []   # (key, rect) of each drawn footer button
+        self._row_total = 0         # entries the last rows() draw was given (for scroll clamp)
+        self._row_start = self.top  # y of the first drawn row, recorded by rows()
+        self._rows_drawn = self.visible_count()  # rows the last draw painted (hit-test bound)
+        self._armed_row = None      # entry index a long-press armed for swipe-delete, or None
+        self._armed_entry = None    # the drawn entry the long-press grabbed (identity, survives reorders)
+        self._armed_dx = 0          # live horizontal offset of the armed row (for the reveal)
+        self._drawn = []            # the entries rows() last painted, for arm-time identity capture
+        self._drawn_from = 0        # absolute index of _drawn[0]
+        self._scroll_accum = 0      # sub-row drag pixels carried between samples
+        self.last_path = None       # which render path ran last (for tests/diagnostics)
+
+    def _forget_rows(self):
+        """Drop the recorded list geometry so a frame that draws no list is un-tappable."""
+        self._row_total = 0
+        self._row_start = self.top
+        self._rows_drawn = 0
+        self._drawn = []
+
+    def sync(self, screen):
+        """Reset per-screen state when the screen changes (mirrors SquareUI.sync)."""
+        if screen is not self.screen:
+            self.screen = screen
+            self.top_row = 0
+            self._forget_rows()
+            self._armed_row, self._armed_entry, self._armed_dx = None, None, 0
+            self._scroll_accum = 0
+
+    def visible_count(self):
+        """How many rows fit between ``top`` and ``bottom`` at ``row`` height."""
+        return (self.bottom - self.top) // self.row
+
+    def row_rect(self, i):
+        """Pixel box ``(x0, y0, x1, y1)`` of the i-th *visible* row (0-based from the scroll top)."""
+        y0 = self.top + i * self.row
+        return (self.edge, y0, self.size - self.edge, y0 + self.row)
+
+    def row_at(self, x, y):
+        """Entry index under a point, accounting for scroll; ``None`` off the list.
+
+        Hit-tests against the geometry the last ``rows()`` draw actually painted
+        (``_row_start``, ``_rows_drawn``), not the nominal full-panel band — so a point
+        above the first drawn row, past the last drawn row (e.g. in a detail band), in the
+        left inset or the right scrollbar gutter, or on a frame that drew no list, is
+        ``None``. A freshly built ``LandscapeUI`` defaults to the full-panel geometry.
+        """
+        if y < self._row_start:
+            return None
+        if x < self.edge or x >= self.size - self.edge:
+            return None
+        offset = (y - self._row_start) // self.row
+        if offset >= self._rows_drawn:
+            return None
+        return self.top_row + offset
+
+    # --- chrome: tappable footer + BACK ------------------------------------
+
+    def back_rect(self):
+        """The persistent top-left BACK target (lives in the status-bar band)."""
+        return (4, 6, 60, 34)
+
+    def back_at(self, x, y):
+        x0, y0, x1, y1 = self.back_rect()
+        return x0 <= x <= x1 and y0 <= y <= y1
+
+    # Hint labels that are not already a key name, mapped to the key a footer tap must send.
+    FOOTER_KEYS = {"OK": "ENTER", "Esc": "ESC", "Space": "SPACE"}
+
+    def footer(self, c, app, screen):
+        """Draw each hint verb as a tappable keycap button pinned to the bottom band.
+
+        Returns (and records) the ``(key, rect)`` of every button drawn — one source for
+        both the draw above and ``footer_at`` below. Buttons that would overflow the panel
+        width are dropped, never clipped.
+        """
+        y0 = self.bottom
+        c.rect((0, y0, self.size, self.height), fill=SURFACE)
+        c.line((0, y0, self.size, y0), fill=LINE)
+        cy = (y0 + self.height) // 2
+        key_face, label_face = font("monob", 16), self.small
+        buttons, x = [], self.edge
+        for key, label in screen.hints(app):
+            cap = int(c.text_width(key, key_face)) + 14
+            lab = int(c.text_width(label, label_face)) + 8
+            if x + cap + lab > self.size - self.edge:
+                break
+            c.rect((x, cy - 14, x + cap, cy + 14), fill=SURFACE_2, outline=LINE, radius=4)
+            c.put((x + cap / 2, cy), key, key_face, TEXT, "mm")
+            c.put((x + cap + 4, cy), label, label_face, MUTED, "lm")
+            buttons.append((key, (x, cy - 14, x + cap + lab, cy + 14)))
+            x += cap + lab + 10
+        self._footer_buttons = buttons
+        return buttons
+
+    def footer_at(self, x, y):
+        """The hint key of the footer button under a point, or ``None``."""
+        for key, (x0, y0, x1, y1) in self._footer_buttons:
+            if x0 <= x <= x1 and y0 <= y <= y1:
+                return key
+        return None
+
+    # --- list widgets (SquareUI-compatible signatures) ---------------------
+
+    def scroll_by(self, dy, count):
+        """Advance the scroll from a drag delta and clamp.
+
+        Standard touch model: a finger moving up (``dy < 0``) reveals later rows, so
+        ``top_row`` grows. ``count`` is the total number of entries. Real evdev deltas are a
+        few pixels per sample — far less than a row — so pixels accumulate and the sub-row
+        remainder carries between samples; otherwise a floor-divide drops every sample to zero
+        and the list never scrolls on glass.
+        """
+        limit = max(0, count - self.visible_count())
+        self._scroll_accum += -dy
+        moved = int(self._scroll_accum / self.row)   # truncate toward zero, keep the remainder
+        if moved:
+            self._scroll_accum -= moved * self.row
+            self.top_row = max(0, min(self.top_row + moved, limit))
+
+    def rows(self, c, entries, selected=None, start=None, bottom=None):
+        """Draw the visible slice of ``entries`` (str or ``(label, value, tint)``).
+
+        Faithful 2x Cardputer row style; a scrollbar when the list overflows the region.
+        No resting cursor (``selected`` is accepted for signature-compatibility and does
+        not draw a highlight — touch acts directly). Returns the entries drawn.
+        """
+        top = self.top if start is None else start
+        end = self.bottom if bottom is None else bottom
+        count = max(1, (end - top) // self.row)
+        self._row_total = len(entries)
+        self._row_start = top
+        self.top_row = max(0, min(self.top_row, max(0, len(entries) - count)))
+        if self._armed_entry is not None:
+            # Follow the grabbed entry across list changes (a background refresh may reorder or
+            # drop it): re-bind _armed_row to where that entry is now, or disarm if it is gone.
+            self._armed_row = next((k for k, e in enumerate(entries) if e == self._armed_entry), None)
+        drawn = []
+        for vis, i in enumerate(range(self.top_row, min(self.top_row + count, len(entries)))):
+            entry = entries[i]
+            name, value, tint = (entry, "", MUTED) if isinstance(entry, str) else entry
+            y = top + vis * self.row
+            off = 0
+            if self._armed_row is not None and (self.top_row + vis) == self._armed_row:
+                # Swipe-to-delete: a red trash sits under the row; the row slides left over it.
+                c.rect((self.edge, y, self.size - self.edge, y + self.row), fill=RED, radius=6)
+                c.text_right(self.size - self.edge - 10, y + (self.row - self.small.size) // 2,
+                             ui_message("Delete"), self.small, TEXT)
+                off = max(-(self.size - 2 * self.edge), min(0, self._armed_dx))
+                c.rect((self.edge + off, y, self.size - self.edge + off, y + self.row), fill=SURFACE, radius=6)
+            room = self.size - 2 * self.edge - 12
+            if value:
+                value = str(value)
+                c.text_right(self.size - self.edge - 8 + off, y + (self.row - self.small.size) // 2, value,
+                             self.small, tint)
+                room -= int(c.text_width(value, self.small)) + 8
+            c.text((self.edge + 8 + off, y + (self.row - self.body.size) // 2), name, self.body, TEXT, width=room)
+            drawn.append(entry)
+        self._rows_drawn = len(drawn)
+        self._drawn = drawn
+        self._drawn_from = self.top_row
+        if len(entries) > count:
+            self._scrollbar(c, len(entries), count, top)
+        return drawn
+
+    def _scrollbar(self, c, total, count, top):
+        x = self.size - self.edge + 1
+        y0, y1 = top, top + count * self.row
+        c.line((x, y0, x, y1), fill=LINE)
+        span = y1 - y0
+        height = max(12, span * count // total)
+        y = y0 + (span - height) * self.top_row // max(1, total - count)
+        c.rect((x - 2, y, x + 1, y + height), fill=MUTED, radius=1)
+
+    def paragraph(self, c, text, y, color=TEXT, end=None, face=None, offset=0):
+        """A wrapped text block; returns the next y."""
+        face = face or self.body
+        line_h = face.size + 4
+        end = self.bottom if end is None else end
+        lines = c.wrap(str(text), self.size - 2 * self.edge, face)
+        visible = max(1, (end - y) // line_h)
+        first = min(offset, max(0, len(lines) - visible))
+        for line in lines[first:first + visible]:
+            c.text((self.edge, y), line, face, color)
+            y += line_h
+        return y
+
+    def listing(self, c, entries, selected, note="", tint=FAINT):
+        """A list with a one/two-line detail band about the selected row under it."""
+        band = 0
+        if note:
+            band = min(2, len(c.wrap(note, self.size - 2 * self.edge, self.small))) * (self.small.size + 4) + 6
+        drawn = self.rows(c, entries, selected, bottom=self.bottom - band)
+        if note:
+            self.paragraph(c, note, self.bottom - band + 3, color=tint, face=self.small)
+        return drawn
+
+    def empty_state(self, c, title, detail):
+        """What an empty list says."""
+        c.empty = (title, detail)
+        y = self.paragraph(c, title, self.top + 8, color=TEXT, face=self.bold)
+        self.paragraph(c, detail, y + 4, color=MUTED, face=self.small)
+
+    # --- chrome heading + the k/v details widget ---------------------------
+
+    def heading(self, c, app, screen):
+        """The native-640 status bar: BACK target top-left, title, battery right."""
+        c.rect((0, 0, self.size, self.top - 1), fill=SURFACE)
+        c.line((0, self.top - 1, self.size, self.top - 1), fill=LINE)
+        bx0, by0, bx1, by1 = self.back_rect()
+        c.rect((bx0, by0, bx1, by1), fill=SURFACE_2, outline=LINE, radius=4)
+        c.put(((bx0 + bx1) / 2, (by0 + by1) / 2), "\u2039", self.bold, TEXT, "mm")
+        title = getattr(screen, "title", "") or "Quartermaster"
+        c.text((bx1 + 10, (self.top - self.bold.size) // 2), title, self.bold, GOLD, width=self.size - bx1 - 80)
+        battery = getattr(getattr(app, "hw", None), "battery", None)
+        if battery:
+            c.text_right(self.size - 8, (self.top - self.small.size) // 2, "%d%%" % battery.get("percent", 0),
+                         self.small, MUTED)
+
+    def details(self, c, app, screen, *, scrollbar=False):
+        """The one k/v-list widget for every Details subclass: label + value per row."""
+        entries = []
+        for label, value, *rest in screen.rows(app):
+            color = rest[0] if rest else TEXT
+            entries.append((str(label), str(value), color))
+        return self.rows(c, entries)
+
+    # --- Home tile grid ----------------------------------------------------
+
+    HOME_COLUMNS = 4
+    HOME_BAND = 150             # px reserved below the grid (out of scope for 2a)
+    HOME_GAP = 8
+
+    def home_tiles(self):
+        """The 8 Home tile rects: a 4-wide grid anchored under the status bar, band below."""
+        cols, gap = self.HOME_COLUMNS, self.HOME_GAP
+        tw = (self.size - 2 * self.edge - gap * (cols - 1)) // cols
+        th = (self.bottom - self.HOME_BAND - self.top - gap) // 2
+        rects = []
+        for i in range(8):
+            x = self.edge + (i % cols) * (tw + gap)
+            y = self.top + (i // cols) * (th + gap)
+            rects.append((x, y, x + tw, y + th))
+        return rects
+
+    def home_tile_at(self, x, y):
+        """The Home tile index under a point, or ``None``. Fixed geometry — always 8 tiles."""
+        for i, (x0, y0, x1, y1) in enumerate(self.home_tiles()):
+            if x0 <= x <= x1 and y0 <= y <= y1:
+                return i
+        return None
+
+    def home(self, c, app, screen):
+        """Faithful 2x of home.py's tile grid; no resting cursor (touch acts directly)."""
+        letter_face = font("monob", 16)
+        label_face, sub_face = self.bold, font("mono", 16)
+        for i, (x0, y0, x1, y1) in enumerate(self.home_tiles()):
+            letter, label, icon = screen.TILES[i]
+            text, color = screen.subtitle(label, app)
+            live = (label == "Wardrive" and app.wardriving) or (label == "Recon" and app.recon_running)
+            c.rect((x0, y0, x1, y1), fill=SURFACE, outline=LINE, radius=10)
+            size = 52 if icon == "node" else 36
+            inset = 14
+            icons.draw(c, "record" if live and label == "Wardrive" else icon, x0 + inset, y0 + inset, size,
+                       color if live else TEXT)
+            c.text((x1 - 12, y0 + 10), letter, letter_face, FAINT, anchor="ra")
+            face = label_face if c.text_width(label, label_face) <= (x1 - x0) - 20 else self.small
+            c.ui_text((x0 + 14, y0 + 62), label, face, TEXT, width=(x1 - x0) - 20)
+            c.ui_text((x0 + 14, y0 + 90), text, sub_face, color, width=(x1 - x0) - 20)
+
+    # --- Settings list -----------------------------------------------------
+
+    def settings(self, c, app, screen):
+        """The settings list at 640 via the shared rows + a detail band for the selected row.
+
+        Section-header rows (``key is None``) render as gold labels with no value; the
+        selected row's help text fills the band. No resting cursor (touch acts directly).
+        """
+        screen.skip_headers(1)
+        entries = []
+        for key, label, choices, _ in screen.items:
+            entries.append((label, "" if key is None else str(screen.value(app, key)),
+                            GOLD if key is None else MUTED))
+        sel_key, _, _, help_text = screen.items[screen.index]
+        self.listing(c, entries, screen.index, note=help_text if sel_key is not None else "")
+
+    # --- render dispatch ---------------------------------------------------
+
+    def canvas(self):
+        return Canvas((self.size, self.height))
+
+    def notice(self, text):
+        """A full-panel notice image (the busy() parallel)."""
+        c = self.canvas()
+        self.paragraph(c, text, self.top + 8, color=GOLD, face=self.bold)
+        return c.image
+
+    def interim(self, c, app, screen):
+        """Not-yet-native screens: an explicit 2x scale of their own 320x170 render, marked."""
+        source = Canvas()
+        try:
+            screen.render(source, app)
+        except Exception:
+            pass
+        scaled = source.image.resize((self.size, self.size * PANEL_LOGICAL_H // PANEL_LOGICAL_W),
+                                     Image.Resampling.NEAREST)
+        c.paste(scaled, (0, self.top))
+        c.text((self.edge, self.height - self.small.size - 4), "native layout pending (Phase 2b)", self.small, MUTED)
+
+    def render(self, app, banners=()):
+        """Mirror SquareUI.render: heading, per-family dispatch, footer; return the image."""
+        screen = app.screen
+        self.sync(screen)
+        self._forget_rows()         # this frame's rows() calls re-record what is drawn
+        c = self.canvas()
+        self.heading(c, app, screen)
+        if isinstance(screen, screens.Home):
+            self.home(c, app, screen)
+            self.last_path = "home"
+        elif isinstance(screen, screens.Details):
+            self.details(c, app, screen)
+            self.last_path = "details"
+        elif isinstance(screen, screens.Settings):
+            self.settings(c, app, screen)
+            self.last_path = "settings"
+        elif hasattr(screen, "square"):
+            screen.square(self, c, app)     # reuse the screen's widget-pure body, unmodified
+            self.last_path = "square"
+        else:
+            self.interim(c, app, screen)
+            self.last_path = "interim"
+        self.footer(c, app, screen)
+        return c.image
+
+    # --- touch dispatch ----------------------------------------------------
+
+    def touch(self, gesture, app):
+        """Route a recognised gesture to an action; additive to the keyboard path.
+
+        The screen gets first refusal (bespoke screens consume their own gestures); then,
+        for a generic list screen: a vertical drag scrolls; a tap on BACK pops, on a footer
+        button fires that verb, on a row selects it and opens it. A tap on nothing does
+        nothing.
+        """
+        screen = app.screen
+        if screen.touch(gesture, app):
+            return
+        if gesture.kind == "drag":
+            self.scroll_by(gesture.dy, self._row_total)
+            return
+        if gesture.kind == "long":
+            # Arm the row the finger is on, and remember the entry drawn there so the armed row
+            # follows that entry (not a raw index) if the list changes before the commit. Only
+            # arm on a screen that can actually delete — a delete reveal that can never fire is
+            # a misleading affordance.
+            i, self._armed_dx = self.row_at(gesture.x, gesture.y), 0
+            if (i is not None and hasattr(screen, "delete_row")
+                    and 0 <= i - self._drawn_from < len(self._drawn)):
+                self._armed_row, self._armed_entry = i, self._drawn[i - self._drawn_from]
+            else:
+                self._armed_row, self._armed_entry = None, None
+            return
+        if gesture.kind == "armed":
+            self._armed_dx = gesture.dx
+            return
+        if gesture.kind == "armed_commit":
+            self._armed_dx = 0
+            if self._armed_entry is None or not hasattr(screen, "delete_row"):
+                self._armed_row = self._armed_entry = None
+                return
+            self.render(app)                    # re-read the live list; rows() re-binds _armed_row
+            i = self._armed_row                 # the grabbed entry's current index, or None if gone
+            self._armed_row = self._armed_entry = None
+            if i is not None:
+                screen.delete_row(i, app)
+            return
+        if gesture.kind == "armed_cancel":
+            self._armed_row, self._armed_entry, self._armed_dx = None, None, 0
+            return
+        if gesture.kind == "tap":
+            if self.back_at(gesture.x, gesture.y):
+                screen.handle(Key("ESC"), app)
+                return
+            verb = self.footer_at(gesture.x, gesture.y)
+            if verb:
+                # Hints carry display labels ("OK", "Esc", "Space"); dispatch the canonical key
+                # name so the button is not inert (Key("OK") != "ENTER").
+                screen.handle(Key(self.FOOTER_KEYS.get(verb, verb)), app)
+                return
+            i = self.row_at(gesture.x, gesture.y)        # None unless a drawn row was hit
+            if i is not None:
+                if hasattr(screen, "index"):
+                    screen.index = i
+                screen.handle(Key("ENTER"), app)

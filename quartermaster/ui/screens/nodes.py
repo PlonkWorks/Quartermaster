@@ -571,6 +571,14 @@ class NodeDetail(Screen, ListMixin):
         node = app.nodes.node(self.node_id)
         return node if node["configured"] else None
 
+    def delete_row(self, i, app):
+        """Swipe-to-delete: remove this node, the Remove action's effect minus the dialog. The detail
+        is about one node, so the armed row index is immaterial."""
+        if self.node(app) is None:
+            return False
+        app.remove_node(self.node_id)
+        return True
+
     @staticmethod
     def actions(node, app=None):
         if node.get("error") == SCOUT_PLATFORM:

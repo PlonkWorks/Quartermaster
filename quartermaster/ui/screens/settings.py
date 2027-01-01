@@ -10,6 +10,7 @@ from quartermaster.online import accounts
 from quartermaster.system import config, hardware
 from quartermaster.ui.gfx import (AMBER, CONTENT_BOTTOM, FAINT, GOLD, LINE, MUTED, TEXT, W, font)
 from quartermaster.ui.channel_priority import mode_help
+from quartermaster.ui.keys import Key
 from quartermaster.ui.screens.about import About, Updates
 from quartermaster.ui.screens.base import TOP, ListMixin, Screen, empty_state, plural
 from quartermaster.ui.screens.dialogs import Picker, TextInput
@@ -233,6 +234,18 @@ class Settings(Screen, ListMixin):
         for i, line in enumerate(c.wrap(help_text, W - 20, font("ui", 9))[:2]):
             c.text((10, TOP + self.VISIBLE * 15 + 3 + i * 11), line, font("ui", 9), color)
 
+    def touch(self, event, app):
+        """Whisplay: a tap on a settings row selects it and does what OK/ENTER does there.
+        Header rows (no key) are not selectable; other gestures are declined."""
+        ui = getattr(app, "landscape", None)
+        if event.kind != "tap" or ui is None:
+            return False
+        i = ui.row_at(event.x, event.y)
+        if i is not None and i < len(self.items) and self.items[i][0] is not None:
+            self.index = i
+            return self.handle(Key("ENTER"), app)
+        return False
+
     def handle(self, key, app):
         if key == "L" and not key.repeat:
             self.choose_language(app)
@@ -425,4 +438,12 @@ class IgnoreList(Screen, ListMixin):
                         lambda: app.change("ignore", [item for item in entries if item != entry]))
         else:
             return super().handle(key, app)
+        return True
+
+    def delete_row(self, i, app):
+        """Swipe-to-delete: drop entry i from the ignore list, the D path's action minus the dialog."""
+        entries = list(app.cfg.get("ignore", []))
+        if not 0 <= i < len(entries):
+            return False
+        app.change("ignore", [item for item in entries if item != entries[i]])
         return True

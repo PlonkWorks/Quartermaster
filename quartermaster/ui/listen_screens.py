@@ -698,6 +698,18 @@ class Recordings(Screen, ListMixin):
         app.dirty = True
         app.toast(ui_message("Recording deleted") if gone else ui_message("The recording could not be deleted"), GOLD if gone else RED)
 
+    def delete_row(self, i, app):
+        """Swipe-to-delete: delete recording i, the D path's action minus the dialog. The recording
+        being written to now is never deletable."""
+        entries = self.entries()
+        if not 0 <= i < len(entries):
+            return False
+        entry = entries[i]
+        if entry["path"] == self.live():
+            return False
+        self.delete(app, entry)
+        return True
+
     def handle(self, key, app):
         entries = self.entries()
         self.clamp(len(entries), self.VISIBLE)

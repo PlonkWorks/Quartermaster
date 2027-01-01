@@ -402,3 +402,11 @@ class LogDetail(Details):
         else:
             return super().handle(key, app)
         return True
+
+    def delete_row(self, i, app):
+        """Swipe-to-delete: delete this log, the D path's action minus the dialog. A log still being
+        recorded is never deletable. The detail is about one log, so the armed row index is immaterial."""
+        if entry_active(app, self.entry):
+            return False
+        app.delete_log(self.entry)
+        return True

@@ -72,6 +72,33 @@ def test_gestures_second_contact_during_tap_ignored():
     assert [x.kind for x in g.feed(Touch("up", 100, 100), now=0.04)] == ["tap"]
 
 
+def test_long_press_then_horizontal_streams_armed_offsets():
+    g = Gestures()
+    g.feed(Touch("down", 100, 50), 0.0)
+    out = g.feed(Touch("move", 100, 50), 0.6)        # held past LONG_MS, no move → long
+    assert any(e.kind == "long" for e in out)
+    out = g.feed(Touch("move", 70, 50), 0.7)         # now drag left
+    assert out and out[-1].kind == "armed" and out[-1].dx < 0
+
+
+def test_release_past_threshold_commits_else_cancels():
+    g = Gestures()
+    g.feed(Touch("down", 100, 50), 0.0); g.feed(Touch("move", 100, 50), 0.6)
+    g.feed(Touch("move", 100 - Gestures.ARM_COMMIT_PX - 5, 50), 0.7)
+    assert g.feed(Touch("up", 100 - Gestures.ARM_COMMIT_PX - 5, 50), 0.8)[-1].kind == "armed_commit"
+    g2 = Gestures()
+    g2.feed(Touch("down", 100, 50), 0.0); g2.feed(Touch("move", 100, 50), 0.6)
+    g2.feed(Touch("move", 95, 50), 0.7)
+    assert g2.feed(Touch("up", 95, 50), 0.8)[-1].kind == "armed_cancel"
+
+
+def test_vertical_drag_never_arms():
+    g = Gestures()
+    g.feed(Touch("down", 100, 50), 0.0)
+    out = g.feed(Touch("move", 100, 90), 0.1)        # moved before LONG_MS, vertically
+    assert out and out[0].kind == "drag" and all(e.kind != "armed" for e in out)
+
+
 # ---- WhisplayTouch evdev backend -------------------------------------------
 
 def test_touch_parses_evdev_abs_stream_to_logical():
