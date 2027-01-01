@@ -8,7 +8,11 @@ native 640x480, reusing the same widget vocabulary (``rows``/``listing``/``parag
 ``handle(key, app)`` path is untouched and other profiles never build a ``LandscapeUI``.
 """
 
-from quartermaster.ui.gfx import FAINT, LINE, MUTED, SURFACE, SURFACE_2, TEXT, font
+from PIL import Image
+
+from quartermaster.ui import screens
+from quartermaster.ui.gfx import (FAINT, GOLD, LINE, MUTED, SURFACE, SURFACE_2, TEXT, Canvas, font,
+                                  H as PANEL_LOGICAL_H, W as PANEL_LOGICAL_W)
 
 
 class LandscapeUI:
@@ -27,6 +31,13 @@ class LandscapeUI:
         self.screen = None
         self.top_row = 0            # scroll offset, in whole entries
         self._footer_buttons = []   # (key, rect) of each drawn footer button
+        self.last_path = None       # which render path ran last (for tests/diagnostics)
+
+    def sync(self, screen):
+        """Reset per-screen state when the screen changes (mirrors SquareUI.sync)."""
+        if screen is not self.screen:
+            self.screen = screen
+            self.top_row = 0
 
     def visible_count(self):
         """How many rows fit between ``top`` and ``bottom`` at ``row`` height."""
@@ -170,3 +181,68 @@ class LandscapeUI:
         c.empty = (title, detail)
         y = self.paragraph(c, title, self.top + 8, color=TEXT, face=self.bold)
         self.paragraph(c, detail, y + 4, color=MUTED, face=self.small)
+
+    # --- chrome heading + the k/v details widget ---------------------------
+
+    def heading(self, c, app, screen):
+        """The native-640 status bar: BACK target top-left, title, battery right."""
+        c.rect((0, 0, self.size, self.top - 1), fill=SURFACE)
+        c.line((0, self.top - 1, self.size, self.top - 1), fill=LINE)
+        bx0, by0, bx1, by1 = self.back_rect()
+        c.rect((bx0, by0, bx1, by1), fill=SURFACE_2, outline=LINE, radius=4)
+        c.put(((bx0 + bx1) / 2, (by0 + by1) / 2), "\u2039", self.bold, TEXT, "mm")
+        title = getattr(screen, "title", "") or "Quartermaster"
+        c.text((bx1 + 10, (self.top - self.bold.size) // 2), title, self.bold, GOLD, width=self.size - bx1 - 80)
+        battery = getattr(getattr(app, "hw", None), "battery", None)
+        if battery:
+            c.text_right(self.size - 8, (self.top - self.small.size) // 2, "%d%%" % battery.get("percent", 0),
+                         self.small, MUTED)
+
+    def details(self, c, app, screen, *, scrollbar=False):
+        """The one k/v-list widget for every Details subclass: label + value per row."""
+        entries = []
+        for label, value, *rest in screen.rows(app):
+            color = rest[0] if rest else TEXT
+            entries.append((str(label), str(value), color))
+        return self.rows(c, entries)
+
+    # --- render dispatch ---------------------------------------------------
+
+    def canvas(self):
+        return Canvas((self.size, self.height))
+
+    def notice(self, text):
+        """A full-panel notice image (the busy() parallel)."""
+        c = self.canvas()
+        self.paragraph(c, text, self.top + 8, color=GOLD, face=self.bold)
+        return c.image
+
+    def interim(self, c, app, screen):
+        """Not-yet-native screens: an explicit 2x scale of their own 320x170 render, marked."""
+        source = Canvas()
+        try:
+            screen.render(source, app)
+        except Exception:
+            pass
+        scaled = source.image.resize((self.size, self.size * PANEL_LOGICAL_H // PANEL_LOGICAL_W),
+                                     Image.Resampling.NEAREST)
+        c.paste(scaled, (0, self.top))
+        c.text((self.edge, self.height - self.small.size - 4), "native layout pending (Phase 2b)", self.small, MUTED)
+
+    def render(self, app, banners=()):
+        """Mirror SquareUI.render: heading, per-family dispatch, footer; return the image."""
+        screen = app.screen
+        self.sync(screen)
+        c = self.canvas()
+        self.heading(c, app, screen)
+        if isinstance(screen, screens.Details):
+            self.details(c, app, screen)
+            self.last_path = "details"
+        elif hasattr(screen, "square"):
+            screen.square(self, c, app)     # reuse the screen's widget-pure body, unmodified
+            self.last_path = "square"
+        else:
+            self.interim(c, app, screen)
+            self.last_path = "interim"
+        self.footer(c, app, screen)
+        return c.image
