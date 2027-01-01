@@ -10,8 +10,9 @@ native 640x480, reusing the same widget vocabulary (``rows``/``listing``/``parag
 
 from PIL import Image
 
+from quartermaster.system.language import message as ui_message
 from quartermaster.ui import icons, screens
-from quartermaster.ui.gfx import (FAINT, GOLD, LINE, MUTED, SURFACE, SURFACE_2, TEXT, Canvas, font,
+from quartermaster.ui.gfx import (FAINT, GOLD, LINE, MUTED, RED, SURFACE, SURFACE_2, TEXT, Canvas, font,
                                   H as PANEL_LOGICAL_H, W as PANEL_LOGICAL_W)
 from quartermaster.ui.keys import Key
 
@@ -35,6 +36,8 @@ class LandscapeUI:
         self._row_total = 0         # entries the last rows() draw was given (for scroll clamp)
         self._row_start = self.top  # y of the first drawn row, recorded by rows()
         self._rows_drawn = self.visible_count()  # rows the last draw painted (hit-test bound)
+        self._armed_row = None      # entry index a long-press armed for swipe-delete, or None
+        self._armed_dx = 0          # live horizontal offset of the armed row (for the reveal)
         self.last_path = None       # which render path ran last (for tests/diagnostics)
 
     def _forget_rows(self):
@@ -49,6 +52,7 @@ class LandscapeUI:
             self.screen = screen
             self.top_row = 0
             self._forget_rows()
+            self._armed_row, self._armed_dx = None, 0
 
     def visible_count(self):
         """How many rows fit between ``top`` and ``bottom`` at ``row`` height."""
@@ -149,12 +153,21 @@ class LandscapeUI:
             entry = entries[i]
             name, value, tint = (entry, "", MUTED) if isinstance(entry, str) else entry
             y = top + vis * self.row
+            off = 0
+            if self._armed_row is not None and (self.top_row + vis) == self._armed_row:
+                # Swipe-to-delete: a red trash sits under the row; the row slides left over it.
+                c.rect((self.edge, y, self.size - self.edge, y + self.row), fill=RED, radius=6)
+                c.text_right(self.size - self.edge - 10, y + (self.row - self.small.size) // 2,
+                             ui_message("Delete"), self.small, TEXT)
+                off = max(-(self.size - 2 * self.edge), min(0, self._armed_dx))
+                c.rect((self.edge + off, y, self.size - self.edge + off, y + self.row), fill=SURFACE, radius=6)
             room = self.size - 2 * self.edge - 12
             if value:
                 value = str(value)
-                c.text_right(self.size - self.edge - 8, y + (self.row - self.small.size) // 2, value, self.small, tint)
+                c.text_right(self.size - self.edge - 8 + off, y + (self.row - self.small.size) // 2, value,
+                             self.small, tint)
                 room -= int(c.text_width(value, self.small)) + 8
-            c.text((self.edge + 8, y + (self.row - self.body.size) // 2), name, self.body, TEXT, width=room)
+            c.text((self.edge + 8 + off, y + (self.row - self.body.size) // 2), name, self.body, TEXT, width=room)
             drawn.append(entry)
         self._rows_drawn = len(drawn)
         if len(entries) > count:
@@ -345,6 +358,20 @@ class LandscapeUI:
             return
         if gesture.kind == "drag":
             self.scroll_by(gesture.dy, self._row_total)
+            return
+        if gesture.kind == "long":
+            self._armed_row, self._armed_dx = self.row_at(gesture.x, gesture.y), 0
+            return
+        if gesture.kind == "armed":
+            self._armed_dx = gesture.dx
+            return
+        if gesture.kind == "armed_commit":
+            i, self._armed_row, self._armed_dx = self._armed_row, None, 0
+            if i is not None and hasattr(screen, "delete_row"):
+                screen.delete_row(i, app)
+            return
+        if gesture.kind == "armed_cancel":
+            self._armed_row, self._armed_dx = None, 0
             return
         if gesture.kind == "tap":
             if self.back_at(gesture.x, gesture.y):

@@ -439,3 +439,11 @@ class IgnoreList(Screen, ListMixin):
         else:
             return super().handle(key, app)
         return True
+
+    def delete_row(self, i, app):
+        """Swipe-to-delete: drop entry i from the ignore list, the D path's action minus the dialog."""
+        entries = list(app.cfg.get("ignore", []))
+        if not 0 <= i < len(entries):
+            return False
+        app.change("ignore", [item for item in entries if item != entries[i]])
+        return True

@@ -820,6 +820,14 @@ class MyAlerts(Screen, ListMixin):
             return super().handle(key, app)
         return True
 
+    def delete_row(self, i, app):
+        """Swipe-to-delete: drop entry i from the alert list, the D path's action minus the dialog."""
+        entries = list(app.cfg.get("drive_watch", []))
+        if not 0 <= i < len(entries):
+            return False
+        app.change("drive_watch", [item for item in entries if item != entries[i]])
+        return True
+
 
 class SkipList(Screen, ListMixin):
     title = ui_message("NO ALERTS FOR")
@@ -878,6 +886,14 @@ class SkipList(Screen, ListMixin):
                         lambda: app.change("drive_alert_skip", [item for item in entries if item != entry]))
         else:
             return super().handle(key, app)
+        return True
+
+    def delete_row(self, i, app):
+        """Swipe-to-delete: drop entry i from the skip list, the D path's action minus the dialog."""
+        entries = list(app.cfg.get("drive_alert_skip", []))
+        if not 0 <= i < len(entries):
+            return False
+        app.change("drive_alert_skip", [item for item in entries if item != entries[i]])
         return True
 
 

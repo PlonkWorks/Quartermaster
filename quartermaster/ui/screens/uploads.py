@@ -202,6 +202,16 @@ class Keys(Screen, ListMixin):
             return super().handle(key, app)
         return True
 
+    def delete_row(self, i, app):
+        """Swipe-to-delete: erase the saved key in row i. Row 0 is phone setup, not a field."""
+        if not 1 <= i <= len(accounts.FIELDS):
+            return False
+        field = accounts.FIELDS[i - 1][0]
+        if not app.accounts().get(field):
+            return False
+        app.save_key(field, "")
+        return True
+
 
 class PhoneSetup(Screen):
     title = ui_message("PHONE SETUP")

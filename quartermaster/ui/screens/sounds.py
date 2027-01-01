@@ -90,6 +90,14 @@ class MySounds(Screen, ListMixin):
             return super().handle(key, app)
         return True
 
+    def delete_row(self, i, app):
+        """Swipe-to-delete: delete the tone in row i, the D path's action minus the dialog."""
+        sounds = self.sounds()
+        if not 0 <= i < len(sounds):
+            return False
+        self.delete(app, sounds[i])
+        return True
+
     @staticmethod
     def delete(app, tone):
         path = tones.my_path(tone)
