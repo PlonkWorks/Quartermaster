@@ -37,7 +37,10 @@ class LandscapeUI:
         self._row_start = self.top  # y of the first drawn row, recorded by rows()
         self._rows_drawn = self.visible_count()  # rows the last draw painted (hit-test bound)
         self._armed_row = None      # entry index a long-press armed for swipe-delete, or None
+        self._armed_entry = None    # the drawn entry the long-press grabbed (identity, survives reorders)
         self._armed_dx = 0          # live horizontal offset of the armed row (for the reveal)
+        self._drawn = []            # the entries rows() last painted, for arm-time identity capture
+        self._drawn_from = 0        # absolute index of _drawn[0]
         self.last_path = None       # which render path ran last (for tests/diagnostics)
 
     def _forget_rows(self):
@@ -45,6 +48,7 @@ class LandscapeUI:
         self._row_total = 0
         self._row_start = self.top
         self._rows_drawn = 0
+        self._drawn = []
 
     def sync(self, screen):
         """Reset per-screen state when the screen changes (mirrors SquareUI.sync)."""
@@ -52,7 +56,7 @@ class LandscapeUI:
             self.screen = screen
             self.top_row = 0
             self._forget_rows()
-            self._armed_row, self._armed_dx = None, 0
+            self._armed_row, self._armed_entry, self._armed_dx = None, None, 0
 
     def visible_count(self):
         """How many rows fit between ``top`` and ``bottom`` at ``row`` height."""
@@ -148,6 +152,10 @@ class LandscapeUI:
         self._row_total = len(entries)
         self._row_start = top
         self.top_row = max(0, min(self.top_row, max(0, len(entries) - count)))
+        if self._armed_entry is not None:
+            # Follow the grabbed entry across list changes (a background refresh may reorder or
+            # drop it): re-bind _armed_row to where that entry is now, or disarm if it is gone.
+            self._armed_row = next((k for k, e in enumerate(entries) if e == self._armed_entry), None)
         drawn = []
         for vis, i in enumerate(range(self.top_row, min(self.top_row + count, len(entries)))):
             entry = entries[i]
@@ -170,6 +178,8 @@ class LandscapeUI:
             c.text((self.edge + 8 + off, y + (self.row - self.body.size) // 2), name, self.body, TEXT, width=room)
             drawn.append(entry)
         self._rows_drawn = len(drawn)
+        self._drawn = drawn
+        self._drawn_from = self.top_row
         if len(entries) > count:
             self._scrollbar(c, len(entries), count, top)
         return drawn
@@ -360,18 +370,30 @@ class LandscapeUI:
             self.scroll_by(gesture.dy, self._row_total)
             return
         if gesture.kind == "long":
-            self._armed_row, self._armed_dx = self.row_at(gesture.x, gesture.y), 0
+            # Arm the row the finger is on, and remember the entry drawn there so the armed row
+            # follows that entry (not a raw index) if the list changes before the commit.
+            i, self._armed_dx = self.row_at(gesture.x, gesture.y), 0
+            if i is not None and 0 <= i - self._drawn_from < len(self._drawn):
+                self._armed_row, self._armed_entry = i, self._drawn[i - self._drawn_from]
+            else:
+                self._armed_row, self._armed_entry = None, None
             return
         if gesture.kind == "armed":
             self._armed_dx = gesture.dx
             return
         if gesture.kind == "armed_commit":
-            i, self._armed_row, self._armed_dx = self._armed_row, None, 0
-            if i is not None and hasattr(screen, "delete_row"):
+            self._armed_dx = 0
+            if self._armed_entry is None or not hasattr(screen, "delete_row"):
+                self._armed_row = self._armed_entry = None
+                return
+            self.render(app)                    # re-read the live list; rows() re-binds _armed_row
+            i = self._armed_row                 # the grabbed entry's current index, or None if gone
+            self._armed_row = self._armed_entry = None
+            if i is not None:
                 screen.delete_row(i, app)
             return
         if gesture.kind == "armed_cancel":
-            self._armed_row, self._armed_dx = None, 0
+            self._armed_row, self._armed_entry, self._armed_dx = None, None, 0
             return
         if gesture.kind == "tap":
             if self.back_at(gesture.x, gesture.y):

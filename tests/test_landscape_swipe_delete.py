@@ -26,6 +26,7 @@ class FakeDeleteList(screens.Screen):
         self.index = 0
         self._entries = [f"item {i}" for i in range(count)]
         self.deleted = []
+        self.deleted_values = []
 
     def hints(self, app):
         return [("D", "Delete")]
@@ -35,6 +36,7 @@ class FakeDeleteList(screens.Screen):
 
     def delete_row(self, i, app):
         self.deleted.append(i)
+        self.deleted_values.append(self._entries[i])
         return True
 
 
@@ -78,3 +80,31 @@ def test_non_delete_screen_ignores_the_armed_stream():
     ui.render(app, ())
     ui.touch(Gesture("armed_commit", 10, ui.top + 5, -90, 0), app)   # no crash, nothing happens
     assert getattr(app.screen, "deleted", []) == []
+
+
+def test_swipe_commit_follows_the_armed_entry_when_the_list_reorders():
+    """The armed row is bound to the entry the finger grabbed, not a raw index. If the list
+    changes under the finger (e.g. a background refresh reorders it), commit still deletes the
+    grabbed entry — never whatever now sits at the old index (the TOCTOU the review flagged)."""
+    screen = FakeDeleteList(count=5)
+    ui, app = LandscapeUI(), fake_app(screen)
+    ui.render(app, ())
+    r = ui.row_rect(2)
+    cx, cy = (r[0] + r[2]) // 2, (r[1] + r[3]) // 2
+    ui.touch(Gesture("long", cx, cy), app)              # arms "item 2"
+    screen._entries.insert(0, "brand new")              # the list reorders: "item 2" is now at index 3
+    ui.touch(Gesture("armed", cx - 40, cy, -40, 0), app)
+    ui.touch(Gesture("armed_commit", cx - 90, cy, -90, 0), app)
+    assert screen.deleted_values == ["item 2"]
+
+
+def test_swipe_commit_is_refused_when_the_armed_entry_vanishes():
+    screen = FakeDeleteList(count=5)
+    ui, app = LandscapeUI(), fake_app(screen)
+    ui.render(app, ())
+    r = ui.row_rect(2)
+    cx, cy = (r[0] + r[2]) // 2, (r[1] + r[3]) // 2
+    ui.touch(Gesture("long", cx, cy), app)              # arms "item 2"
+    screen._entries.remove("item 2")                    # the grabbed entry is gone before commit
+    ui.touch(Gesture("armed_commit", cx - 90, cy, -90, 0), app)
+    assert screen.deleted_values == []
