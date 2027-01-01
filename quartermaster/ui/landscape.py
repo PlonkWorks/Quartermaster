@@ -44,6 +44,7 @@ class LandscapeUI:
         self._drawn_from = 0        # absolute index of _drawn[0]
         self._scroll_accum = 0      # sub-row drag pixels carried between samples
         self._confirm_buttons = []  # (choice, rect) of each drawn Confirm button (hit-test bound)
+        self._confirm_card = None   # the centered Confirm dialog-card rect, or None
         self.last_path = None       # which render path ran last (for tests/diagnostics)
 
     def _forget_rows(self):
@@ -53,6 +54,7 @@ class LandscapeUI:
         self._rows_drawn = 0
         self._drawn = []
         self._confirm_buttons = []
+        self._confirm_card = None
 
     def sync(self, screen):
         """Reset per-screen state when the screen changes (mirrors SquareUI.sync)."""
@@ -331,29 +333,36 @@ class LandscapeUI:
         self.paragraph(c, text, self.top + 8, color=GOLD, face=self.bold)
         return c.image
 
-    # --- Confirm modal (full-screen; tap a choice to fire it) --------------
+    # --- Confirm modal (centered dialog card; tap a choice to fire it) -----
 
     def confirm(self, c, app, screen):
-        """A full-screen question with one big button per choice; a tap fires that choice.
+        """A question shown as a centered dialog card; one big button per choice, tap to fire.
 
-        Quartermaster modals are full-screen, not overlays, so this draws the whole panel.
-        The narrow Cardputer collapses a 3-way Confirm into a single cycling cap (square.py);
-        at 640 wide every choice is its own target, so touch never has to cycle. Each button's
-        rect is recorded for ``confirm_at()`` — the one source for both the draw and the hit-test.
+        A modal reads as a card floating over the UI, not a screen takeover: the card is inset
+        from every edge and holds the title, wrapped detail, and a button row. The narrow
+        Cardputer collapses a 3-way Confirm into a single cycling cap (square.py); at 640 wide
+        every choice is its own target, so touch never has to cycle. Each button's rect is
+        recorded for ``confirm_at()`` — the one source for both the draw and the hit-test.
         """
         labels = screen.labels
-        x0, x1 = self.edge, self.size - self.edge
-        c.text((x0 + 8, self.top + 6), screen.title, self.bold, TEXT, width=x1 - x0 - 16)
-        y = self.top + 14 + self.bold.size
-        for line in c.wrap(screen.words, x1 - x0 - 16, self.small)[:6]:
-            c.text((x0 + 8, y), line, self.small, MUTED)
+        card_w = min(540, self.size - 4 * self.edge)
+        card_h = 260
+        cx0 = (self.size - card_w) // 2
+        cy0 = self.top + (self.bottom - self.top - card_h) // 2
+        cx1, cy1 = cx0 + card_w, cy0 + card_h
+        self._confirm_card = (cx0, cy0, cx1, cy1)
+        c.rect((cx0, cy0, cx1, cy1), fill=SURFACE, outline=LINE, radius=14)
+        c.text((cx0 + 16, cy0 + 14), screen.title, self.bold, TEXT, width=card_w - 32)
+        y = cy0 + 20 + self.bold.size
+        for line in c.wrap(screen.words, card_w - 32, self.small)[:4]:
+            c.text((cx0 + 16, y), line, self.small, MUTED)
             y += self.small.size + 8
-        by1, gap = self.bottom - 10, 10
-        by0 = by1 - 60
-        width = (x1 - x0 - gap * (len(labels) - 1)) // len(labels)
+        gap, by1 = 10, cy1 - 16
+        by0 = by1 - 52
+        width = (card_w - 32 - gap * (len(labels) - 1)) // len(labels)
         buttons = []
         for i, label in enumerate(labels):
-            x = x0 + i * (width + gap)
+            x = cx0 + 16 + i * (width + gap)
             selected = i == screen.choice
             risky = i == 2 or (screen.danger and i == 1)
             fill = (RED if risky else GOLD) if selected else SURFACE_2
