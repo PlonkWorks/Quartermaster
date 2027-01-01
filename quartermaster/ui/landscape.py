@@ -371,6 +371,17 @@ class LandscapeUI:
                 return i
         return None
 
+    def picker(self, c, app, screen):
+        """A full-screen option list; a tap on a row chooses it.
+
+        Drawn through ``rows()`` (label left, detail right), so the generic row-tap path
+        (set ``index``, send ENTER) and drag-scroll drive it with no Picker-specific touch
+        code; ``Picker.handle(ENTER)`` then pops and fires ``on_select``. The screen title
+        already shows in the status bar, so the body is just the list — same as every other
+        list screen.
+        """
+        self.rows(c, [(label, detail, MUTED) for _, label, detail in screen.options], selected=screen.index)
+
     def interim(self, c, app, screen):
         """Not-yet-native screens: an explicit 2x scale of their own 320x170 render, marked."""
         source = Canvas()
@@ -402,6 +413,9 @@ class LandscapeUI:
         elif isinstance(screen, screens.Confirm):
             self.confirm(c, app, screen)
             self.last_path = "confirm"
+        elif isinstance(screen, screens.Picker):
+            self.picker(c, app, screen)
+            self.last_path = "picker"
         elif hasattr(screen, "square"):
             screen.square(self, c, app)     # reuse the screen's widget-pure body, unmodified
             self.last_path = "square"
