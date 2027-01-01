@@ -266,6 +266,22 @@ class LandscapeUI:
             c.ui_text((x0 + 14, y0 + 62), label, face, TEXT, width=(x1 - x0) - 20)
             c.ui_text((x0 + 14, y0 + 90), text, sub_face, color, width=(x1 - x0) - 20)
 
+    # --- Settings list -----------------------------------------------------
+
+    def settings(self, c, app, screen):
+        """The settings list at 640 via the shared rows + a detail band for the selected row.
+
+        Section-header rows (``key is None``) render as gold labels with no value; the
+        selected row's help text fills the band. No resting cursor (touch acts directly).
+        """
+        screen.skip_headers(1)
+        entries = []
+        for key, label, choices, _ in screen.items:
+            entries.append((label, "" if key is None else str(screen.value(app, key)),
+                            GOLD if key is None else MUTED))
+        sel_key, _, _, help_text = screen.items[screen.index]
+        self.listing(c, entries, screen.index, note=help_text if sel_key is not None else "")
+
     # --- render dispatch ---------------------------------------------------
 
     def canvas(self):
@@ -302,6 +318,9 @@ class LandscapeUI:
         elif isinstance(screen, screens.Details):
             self.details(c, app, screen)
             self.last_path = "details"
+        elif isinstance(screen, screens.Settings):
+            self.settings(c, app, screen)
+            self.last_path = "settings"
         elif hasattr(screen, "square"):
             screen.square(self, c, app)     # reuse the screen's widget-pure body, unmodified
             self.last_path = "square"
