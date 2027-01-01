@@ -8,7 +8,7 @@ native 640x480, reusing the same widget vocabulary (``rows``/``listing``/``parag
 ``handle(key, app)`` path is untouched and other profiles never build a ``LandscapeUI``.
 """
 
-from quartermaster.ui.gfx import font
+from quartermaster.ui.gfx import LINE, MUTED, SURFACE, SURFACE_2, TEXT, font
 
 
 class LandscapeUI:
@@ -26,6 +26,7 @@ class LandscapeUI:
         self.bold = font("bold", 22)
         self.screen = None
         self.top_row = 0            # scroll offset, in whole entries
+        self._footer_buttons = []   # (key, rect) of each drawn footer button
 
     def visible_count(self):
         """How many rows fit between ``top`` and ``bottom`` at ``row`` height."""
@@ -50,3 +51,46 @@ class LandscapeUI:
         if offset >= self.visible_count():
             return None
         return self.top_row + offset
+
+    # --- chrome: tappable footer + BACK ------------------------------------
+
+    def back_rect(self):
+        """The persistent top-left BACK target (lives in the status-bar band)."""
+        return (4, 6, 60, 34)
+
+    def back_at(self, x, y):
+        x0, y0, x1, y1 = self.back_rect()
+        return x0 <= x <= x1 and y0 <= y <= y1
+
+    def footer(self, c, app, screen):
+        """Draw each hint verb as a tappable keycap button pinned to the bottom band.
+
+        Returns (and records) the ``(key, rect)`` of every button drawn — one source for
+        both the draw above and ``footer_at`` below. Buttons that would overflow the panel
+        width are dropped, never clipped.
+        """
+        y0 = self.bottom
+        c.rect((0, y0, self.size, self.height), fill=SURFACE)
+        c.line((0, y0, self.size, y0), fill=LINE)
+        cy = (y0 + self.height) // 2
+        key_face, label_face = font("monob", 16), self.small
+        buttons, x = [], self.edge
+        for key, label in screen.hints(app):
+            cap = int(c.text_width(key, key_face)) + 14
+            lab = int(c.text_width(label, label_face)) + 8
+            if x + cap + lab > self.size - self.edge:
+                break
+            c.rect((x, cy - 14, x + cap, cy + 14), fill=SURFACE_2, outline=LINE, radius=4)
+            c.put((x + cap / 2, cy), key, key_face, TEXT, "mm")
+            c.put((x + cap + 4, cy), label, label_face, MUTED, "lm")
+            buttons.append((key, (x, cy - 14, x + cap + lab, cy + 14)))
+            x += cap + lab + 10
+        self._footer_buttons = buttons
+        return buttons
+
+    def footer_at(self, x, y):
+        """The hint key of the footer button under a point, or ``None``."""
+        for key, (x0, y0, x1, y1) in self._footer_buttons:
+            if x0 <= x <= x1 and y0 <= y <= y1:
+                return key
+        return None
