@@ -33,13 +33,22 @@ class LandscapeUI:
         self.top_row = 0            # scroll offset, in whole entries
         self._footer_buttons = []   # (key, rect) of each drawn footer button
         self._row_total = 0         # entries the last rows() draw was given (for scroll clamp)
+        self._row_start = self.top  # y of the first drawn row, recorded by rows()
+        self._rows_drawn = self.visible_count()  # rows the last draw painted (hit-test bound)
         self.last_path = None       # which render path ran last (for tests/diagnostics)
+
+    def _forget_rows(self):
+        """Drop the recorded list geometry so a frame that draws no list is un-tappable."""
+        self._row_total = 0
+        self._row_start = self.top
+        self._rows_drawn = 0
 
     def sync(self, screen):
         """Reset per-screen state when the screen changes (mirrors SquareUI.sync)."""
         if screen is not self.screen:
             self.screen = screen
             self.top_row = 0
+            self._forget_rows()
 
     def visible_count(self):
         """How many rows fit between ``top`` and ``bottom`` at ``row`` height."""
@@ -53,15 +62,18 @@ class LandscapeUI:
     def row_at(self, x, y):
         """Entry index under a point, accounting for scroll; ``None`` off the list.
 
-        ``None`` when ``y`` is outside the list band, ``x`` is in the left inset or the
-        right scrollbar gutter, or the point is past the last visible row slot.
+        Hit-tests against the geometry the last ``rows()`` draw actually painted
+        (``_row_start``, ``_rows_drawn``), not the nominal full-panel band — so a point
+        above the first drawn row, past the last drawn row (e.g. in a detail band), in the
+        left inset or the right scrollbar gutter, or on a frame that drew no list, is
+        ``None``. A freshly built ``LandscapeUI`` defaults to the full-panel geometry.
         """
-        if y < self.top or y >= self.bottom:
+        if y < self._row_start:
             return None
         if x < self.edge or x >= self.size - self.edge:
             return None
-        offset = (y - self.top) // self.row
-        if offset >= self.visible_count():
+        offset = (y - self._row_start) // self.row
+        if offset >= self._rows_drawn:
             return None
         return self.top_row + offset
 
@@ -130,6 +142,7 @@ class LandscapeUI:
         end = self.bottom if bottom is None else bottom
         count = max(1, (end - top) // self.row)
         self._row_total = len(entries)
+        self._row_start = top
         self.top_row = max(0, min(self.top_row, max(0, len(entries) - count)))
         drawn = []
         for vis, i in enumerate(range(self.top_row, min(self.top_row + count, len(entries)))):
@@ -143,6 +156,7 @@ class LandscapeUI:
                 room -= int(c.text_width(value, self.small)) + 8
             c.text((self.edge + 8, y + (self.row - self.body.size) // 2), name, self.body, TEXT, width=room)
             drawn.append(entry)
+        self._rows_drawn = len(drawn)
         if len(entries) > count:
             self._scrollbar(c, len(entries), count, top)
         return drawn
@@ -236,6 +250,7 @@ class LandscapeUI:
         """Mirror SquareUI.render: heading, per-family dispatch, footer; return the image."""
         screen = app.screen
         self.sync(screen)
+        self._forget_rows()         # this frame's rows() calls re-record what is drawn
         c = self.canvas()
         self.heading(c, app, screen)
         if isinstance(screen, screens.Details):
@@ -274,8 +289,8 @@ class LandscapeUI:
             if verb:
                 screen.handle(Key(verb), app)
                 return
-            i = self.row_at(gesture.x, gesture.y)
-            if i is not None and i < self._row_total:   # only a row that was actually drawn
+            i = self.row_at(gesture.x, gesture.y)        # None unless a drawn row was hit
+            if i is not None:
                 if hasattr(screen, "index"):
                     screen.index = i
                 screen.handle(Key("ENTER"), app)
