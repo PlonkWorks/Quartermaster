@@ -31,7 +31,7 @@ def offline():
 
 
 def make_app(tmp_path, fix=FIX, hw=None, splash=False, keys=None, manager=None, flasher_class=flasher.Flasher,
-             updates=offline, **settings):
+             updates=offline, touch=None, **settings):
     cfg = config.load(tmp_path / "config.json")
     cfg.update(dict(ble=False), **settings)
     if keys:
@@ -49,7 +49,7 @@ def make_app(tmp_path, fix=FIX, hw=None, splash=False, keys=None, manager=None, 
                                              clock=lambda: NOW, nodes=manager),
               recon=Recon(cfg, gps, root=tmp_path, adapters=ADAPTERS, ble=NoBle(), fleet=QuietFleet, sound=Silent(),
                           clock=lambda: NOW, nodes=manager),
-              nodes=manager, flasher_class=flasher_class, updates=updates,
+              nodes=manager, flasher_class=flasher_class, updates=updates, touch=touch,
               uploader=uploader, hw=hw or Boards(), accounts_path=tmp_path / "accounts.json",
               config_path=tmp_path / "config.json",
               tester=lambda service, saved: uploads.Outcome(uploads.DONE, "Signed in to " + service))

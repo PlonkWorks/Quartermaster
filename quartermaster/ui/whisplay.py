@@ -345,6 +345,22 @@ class WhisplayTouch:
             self._fd = None
 
 
+class NoKeyboard:
+    """Placeholder keyboard for the touch-only whisplay profile: it never reports a key.
+
+    The app loop calls ``keyboard.poll(timeout)`` every step; on whisplay the touch device
+    does the waiting, so this returns at once and leaves the loop's pacing to the touch poll.
+    """
+
+    profile = "whisplay"
+
+    def poll(self, timeout):
+        return []
+
+    def close(self):
+        pass
+
+
 # --- Bring-up diagnostic ----------------------------------------------------
 
 def _selftest_frame(w, h):

@@ -350,7 +350,7 @@ class App:
                  setup=SetupServer, nodes=None, flasher_class=flasher.Flasher, updates=updates_check.check, cap=None,
                  viewer=None, intro=None, stats=None, fox=None, stick=None, launcher_link=None, top_board=None,
                  diy_hat=None, scout_profile=None, wifi_names=None, pi_aio=None, top_connector_fault=False,
-                 cap_startup_reason=''):
+                 cap_startup_reason='', touch=None):
         self.display, self.keyboard, self.gps, self.cfg = display, keyboard, gps, cfg
         self._restored = cfg.pop("config_restored", None)
         set_theme(cfg.get("theme"))
@@ -396,6 +396,14 @@ class App:
         if profile in ("st7735-128", "st7789-240", "r36max"):
             from quartermaster.ui.square import SquareUI
             self.square = SquareUI(display.width, handheld=profile == "r36max")
+        self.landscape = None
+        self.touch = touch
+        self.gestures = None
+        if profile == "whisplay":
+            from quartermaster.ui.landscape import LandscapeUI
+            from quartermaster.ui.whisplay import Gestures
+            self.landscape = LandscapeUI(display.width, display.height)
+            self.gestures = Gestures()
         self.root = root
         self.wifi_names = wifi_names if wifi_names is not None else NameHistory(root)
         self.logs_dir = root / "logs"
@@ -740,6 +748,10 @@ class App:
         """Show a notice right away, before a call that takes a few seconds."""
         if self.square:
             self.display.show(self.square.notice(text))
+            self._deaf = True
+            return
+        if self.landscape:
+            self.display.show(self.landscape.notice(text))
             self._deaf = True
             return
         picture = self.compose()
@@ -2200,7 +2212,7 @@ class App:
         top = self.stack[-1]
         modal = isinstance(top, screens.Modal)
         under = next(s for s in reversed(self.stack) if not isinstance(s, screens.Modal))
-        if not self.square:
+        if not self.square and not self.landscape:
             c = Canvas()
             if under.chrome:
                 self.status_bar(c, under)
@@ -2212,6 +2224,8 @@ class App:
             self._banners_gone = time.monotonic()
         if self.square:
             return self.square.render(self, shown)
+        if self.landscape:
+            return self.landscape.render(self, shown)
         if "recon" in shown:
             recon_screens.alert_banner(c, self, under)
         if "drive" in shown:
@@ -2576,6 +2590,18 @@ class App:
             self.dirty = True
             if self._deaf or not self.running:
                 break
+        if self.landscape and self.touch is not None:
+            now = time.monotonic()
+            try:
+                samples = self.touch.poll(timeout)
+            except OSError:
+                samples = []
+            for sample in samples:
+                for gesture in self.gestures.feed(sample, now):
+                    self.landscape.touch(gesture, self)
+                    self.dirty = True
+                if self._deaf or not self.running:
+                    break
         self._listen()
         self.keep_awake()
 
