@@ -275,7 +275,7 @@ class LandscapeUI:
                 screen.handle(Key(verb), app)
                 return
             i = self.row_at(gesture.x, gesture.y)
-            if i is not None:
+            if i is not None and i < self._row_total:   # only a row that was actually drawn
                 if hasattr(screen, "index"):
                     screen.index = i
                 screen.handle(Key("ENTER"), app)

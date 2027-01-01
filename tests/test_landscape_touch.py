@@ -82,6 +82,16 @@ def test_vertical_drag_scrolls_not_selects():
     assert app.screen.handled == []
 
 
+def test_tap_below_last_entry_selects_nothing():
+    # A tap in the list band but past the last drawn row must not act on a phantom index
+    # (authorization-target-mismatch: acting on an entry that was never drawn).
+    ui, app = LandscapeUI(), fake_app(screen=FakeList(count=3))
+    ui.render(app, ())                              # 3 rows drawn; _row_total == 3
+    x0, y0, x1, y1 = ui.row_rect(4)                 # the 5th slot — empty, below the list
+    ui.touch(Gesture("tap", (x0 + x1) // 2, (y0 + y1) // 2), app)
+    assert app.screen.handled == []
+
+
 def test_screen_touch_gets_first_refusal():
     ui, app = LandscapeUI(), fake_app(screen=FakeBespokeTouch())   # .touch returns True
     ui.touch(Gesture("tap", 10, 10), app)
