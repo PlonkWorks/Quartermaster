@@ -33,6 +33,14 @@ class Screen:
             return True
         return False
 
+    def touch(self, event, app):
+        """Touch profiles offer each gesture here first; return True to consume it.
+
+        Default: decline, so the generic landscape dispatch (tap-to-act, BACK, footer,
+        drag-scroll) handles the screen. Other profiles never call this.
+        """
+        return False
+
     def closed(self, app):
         """Called once when the screen leaves the stack."""
 

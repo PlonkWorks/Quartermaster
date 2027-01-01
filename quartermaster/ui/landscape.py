@@ -13,6 +13,7 @@ from PIL import Image
 from quartermaster.ui import screens
 from quartermaster.ui.gfx import (FAINT, GOLD, LINE, MUTED, SURFACE, SURFACE_2, TEXT, Canvas, font,
                                   H as PANEL_LOGICAL_H, W as PANEL_LOGICAL_W)
+from quartermaster.ui.keys import Key
 
 
 class LandscapeUI:
@@ -31,6 +32,7 @@ class LandscapeUI:
         self.screen = None
         self.top_row = 0            # scroll offset, in whole entries
         self._footer_buttons = []   # (key, rect) of each drawn footer button
+        self._row_total = 0         # entries the last rows() draw was given (for scroll clamp)
         self.last_path = None       # which render path ran last (for tests/diagnostics)
 
     def sync(self, screen):
@@ -127,6 +129,7 @@ class LandscapeUI:
         top = self.top if start is None else start
         end = self.bottom if bottom is None else bottom
         count = max(1, (end - top) // self.row)
+        self._row_total = len(entries)
         self.top_row = max(0, min(self.top_row, max(0, len(entries) - count)))
         drawn = []
         for vis, i in enumerate(range(self.top_row, min(self.top_row + count, len(entries)))):
@@ -246,3 +249,33 @@ class LandscapeUI:
             self.last_path = "interim"
         self.footer(c, app, screen)
         return c.image
+
+    # --- touch dispatch ----------------------------------------------------
+
+    def touch(self, gesture, app):
+        """Route a recognised gesture to an action; additive to the keyboard path.
+
+        The screen gets first refusal (bespoke screens consume their own gestures); then,
+        for a generic list screen: a vertical drag scrolls; a tap on BACK pops, on a footer
+        button fires that verb, on a row selects it and opens it. A tap on nothing does
+        nothing.
+        """
+        screen = app.screen
+        if screen.touch(gesture, app):
+            return
+        if gesture.kind == "drag":
+            self.scroll_by(gesture.dy, self._row_total)
+            return
+        if gesture.kind == "tap":
+            if self.back_at(gesture.x, gesture.y):
+                screen.handle(Key("ESC"), app)
+                return
+            verb = self.footer_at(gesture.x, gesture.y)
+            if verb:
+                screen.handle(Key(verb), app)
+                return
+            i = self.row_at(gesture.x, gesture.y)
+            if i is not None:
+                if hasattr(screen, "index"):
+                    screen.index = i
+                screen.handle(Key("ENTER"), app)
