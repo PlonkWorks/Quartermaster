@@ -1,0 +1,80 @@
+"""Phase 2b — Confirm modal touch on the landscape (whisplay) UI.
+
+Quartermaster modals are full-screen (square.py wipes the canvas then draws the dialog),
+so the landscape port needs no overlay machinery: render() dispatches a confirm() that lays
+every choice out as its own big button, and a tap on a button reuses Confirm.handle's exact
+pop+fire semantics (set choice, send ENTER) instead of forking the action path.
+"""
+
+from quartermaster.ui import screens
+from quartermaster.ui.landscape import LandscapeUI
+from quartermaster.ui.whisplay import Gesture
+
+
+class _HW:
+    battery = None
+
+
+class ConfirmApp:
+    """Minimal app: a current screen, hw for the status bar, and pop() (Confirm.handle pops)."""
+
+    def __init__(self, screen):
+        self.screen = screen
+        self.hw = _HW()
+        self.popped = 0
+
+    def pop(self):
+        self.popped += 1
+
+
+def build(fired, *, extra=False, danger=False, default=0):
+    return screens.Confirm(
+        "Stop the wardrive?", "The log so far is kept.", "Stop + save",
+        lambda: fired.append("action"), danger=danger, default=default,
+        extra=("Stop, don't save", lambda: fired.append("extra"), "The log is discarded.") if extra else None,
+    )
+
+
+def tap_button(ui, app, i):
+    _, (x0, y0, x1, y1) = ui._confirm_buttons[i]
+    ui.touch(Gesture("tap", (x0 + x1) // 2, (y0 + y1) // 2), app)
+
+
+def test_confirm_takes_the_confirm_render_path():
+    ui = LandscapeUI()
+    ui.render(ConfirmApp(build([])))
+    assert ui.last_path == "confirm"
+
+
+def test_every_choice_is_its_own_button():
+    # The wide panel lays all three choices out at once — no Cardputer collapse-to-one-cap.
+    ui = LandscapeUI()
+    ui.render(ConfirmApp(build([], extra=True)))
+    assert [i for i, _ in ui._confirm_buttons] == [0, 1, 2]
+
+
+def test_tapping_the_action_fires_the_callback_and_pops():
+    ui, fired = LandscapeUI(), []
+    app = ConfirmApp(build(fired))
+    ui.render(app)
+    tap_button(ui, app, 1)
+    assert fired == ["action"]
+    assert app.popped == 1
+
+
+def test_tapping_cancel_pops_without_firing():
+    ui, fired = LandscapeUI(), []
+    app = ConfirmApp(build(fired))
+    ui.render(app)
+    tap_button(ui, app, 0)
+    assert fired == []
+    assert app.popped == 1
+
+
+def test_tapping_the_risky_extra_fires_extra_not_the_action():
+    ui, fired = LandscapeUI(), []
+    app = ConfirmApp(build(fired, extra=True))
+    ui.render(app)
+    tap_button(ui, app, 2)
+    assert fired == ["extra"]
+    assert app.popped == 1
