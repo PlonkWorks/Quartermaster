@@ -82,6 +82,16 @@ def test_non_delete_screen_ignores_the_armed_stream():
     assert getattr(app.screen, "deleted", []) == []
 
 
+def test_long_press_does_not_arm_a_screen_without_delete_row():
+    # A delete reveal that can never delete is a lie: only arm rows on screens that can delete.
+    ui, app = LandscapeUI(), fake_app(screen=FakeList(count=5))   # no delete_row
+    ui.render(app, ())
+    r = ui.row_rect(2)
+    cx, cy = (r[0] + r[2]) // 2, (r[1] + r[3]) // 2
+    ui.touch(Gesture("long", cx, cy), app)
+    assert ui._armed_row is None and ui._armed_entry is None
+
+
 def test_swipe_commit_follows_the_armed_entry_when_the_list_reorders():
     """The armed row is bound to the entry the finger grabbed, not a raw index. If the list
     changes under the finger (e.g. a background refresh reorders it), commit still deletes the

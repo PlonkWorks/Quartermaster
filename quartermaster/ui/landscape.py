@@ -41,6 +41,7 @@ class LandscapeUI:
         self._armed_dx = 0          # live horizontal offset of the armed row (for the reveal)
         self._drawn = []            # the entries rows() last painted, for arm-time identity capture
         self._drawn_from = 0        # absolute index of _drawn[0]
+        self._scroll_accum = 0      # sub-row drag pixels carried between samples
         self.last_path = None       # which render path ran last (for tests/diagnostics)
 
     def _forget_rows(self):
@@ -57,6 +58,7 @@ class LandscapeUI:
             self.top_row = 0
             self._forget_rows()
             self._armed_row, self._armed_entry, self._armed_dx = None, None, 0
+            self._scroll_accum = 0
 
     def visible_count(self):
         """How many rows fit between ``top`` and ``bottom`` at ``row`` height."""
@@ -95,6 +97,9 @@ class LandscapeUI:
         x0, y0, x1, y1 = self.back_rect()
         return x0 <= x <= x1 and y0 <= y <= y1
 
+    # Hint labels that are not already a key name, mapped to the key a footer tap must send.
+    FOOTER_KEYS = {"OK": "ENTER", "Esc": "ESC", "Space": "SPACE"}
+
     def footer(self, c, app, screen):
         """Draw each hint verb as a tappable keycap button pinned to the bottom band.
 
@@ -131,13 +136,20 @@ class LandscapeUI:
     # --- list widgets (SquareUI-compatible signatures) ---------------------
 
     def scroll_by(self, dy, count):
-        """Advance the scroll by whole rows from a drag delta and clamp.
+        """Advance the scroll from a drag delta and clamp.
 
         Standard touch model: a finger moving up (``dy < 0``) reveals later rows, so
-        ``top_row`` grows. ``count`` is the total number of entries.
+        ``top_row`` grows. ``count`` is the total number of entries. Real evdev deltas are a
+        few pixels per sample — far less than a row — so pixels accumulate and the sub-row
+        remainder carries between samples; otherwise a floor-divide drops every sample to zero
+        and the list never scrolls on glass.
         """
         limit = max(0, count - self.visible_count())
-        self.top_row = max(0, min(self.top_row + (-dy) // self.row, limit))
+        self._scroll_accum += -dy
+        moved = int(self._scroll_accum / self.row)   # truncate toward zero, keep the remainder
+        if moved:
+            self._scroll_accum -= moved * self.row
+            self.top_row = max(0, min(self.top_row + moved, limit))
 
     def rows(self, c, entries, selected=None, start=None, bottom=None):
         """Draw the visible slice of ``entries`` (str or ``(label, value, tint)``).
@@ -371,9 +383,12 @@ class LandscapeUI:
             return
         if gesture.kind == "long":
             # Arm the row the finger is on, and remember the entry drawn there so the armed row
-            # follows that entry (not a raw index) if the list changes before the commit.
+            # follows that entry (not a raw index) if the list changes before the commit. Only
+            # arm on a screen that can actually delete — a delete reveal that can never fire is
+            # a misleading affordance.
             i, self._armed_dx = self.row_at(gesture.x, gesture.y), 0
-            if i is not None and 0 <= i - self._drawn_from < len(self._drawn):
+            if (i is not None and hasattr(screen, "delete_row")
+                    and 0 <= i - self._drawn_from < len(self._drawn)):
                 self._armed_row, self._armed_entry = i, self._drawn[i - self._drawn_from]
             else:
                 self._armed_row, self._armed_entry = None, None
@@ -401,7 +416,9 @@ class LandscapeUI:
                 return
             verb = self.footer_at(gesture.x, gesture.y)
             if verb:
-                screen.handle(Key(verb), app)
+                # Hints carry display labels ("OK", "Esc", "Space"); dispatch the canonical key
+                # name so the button is not inert (Key("OK") != "ENTER").
+                screen.handle(Key(self.FOOTER_KEYS.get(verb, verb)), app)
                 return
             i = self.row_at(gesture.x, gesture.y)        # None unless a drawn row was hit
             if i is not None:

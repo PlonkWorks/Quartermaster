@@ -77,6 +77,32 @@ class FakeBespokeTouch(screens.Screen):
         return True
 
 
+class FakeFooterScreen(screens.Screen):
+    """A list-less screen whose footer hints use display labels, not key names."""
+
+    title = "FOOT"
+
+    def __init__(self):
+        self.handled = []
+
+    def hints(self, app):
+        return [("OK", "Select"), ("Esc", "Back")]
+
+    def handle(self, key, app):
+        self.handled.append(key.name)
+        return True
+
+
+def test_footer_ok_tap_dispatches_enter_not_the_label():
+    # The footer records the hint's display label ("OK"); a tap must dispatch the canonical
+    # key name (ENTER), or the button is inert because Key("OK") != "ENTER".
+    ui, app = LandscapeUI(), fake_app(FakeFooterScreen())
+    ui.render(app, ())                              # draws + records the footer buttons
+    rect = next(r for k, r in ui._footer_buttons if k == "OK")
+    ui.touch(Gesture("tap", (rect[0] + rect[2]) // 2, (rect[1] + rect[3]) // 2), app)
+    assert app.screen.handled == ["ENTER"]
+
+
 def test_tap_on_row_opens_it_with_index_set():
     ui, app = LandscapeUI(), fake_app(screen=FakeList(count=10))
     ui.render(app, ())                              # establish geometry
