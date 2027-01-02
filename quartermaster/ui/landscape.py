@@ -12,7 +12,7 @@ from PIL import Image
 
 from quartermaster.system.language import message as ui_message
 from quartermaster.ui import icons, screens
-from quartermaster.ui.gfx import (FAINT, GOLD, GOLD_INK, LINE, MUTED, RED, SURFACE, SURFACE_2, TEXT, Canvas, font,
+from quartermaster.ui.gfx import (AMBER, CYAN, FAINT, GOLD, GOLD_INK, LINE, MUTED, RED, SURFACE, SURFACE_2, TEXT, Canvas, font,
                                   H as PANEL_LOGICAL_H, W as PANEL_LOGICAL_W)
 from quartermaster.ui.keys import Key
 from quartermaster.ui.screens.base import WHITE
@@ -322,6 +322,36 @@ class LandscapeUI:
         sel_key, _, _, help_text = screen.items[screen.index]
         self.listing(c, entries, screen.index, note=help_text if sel_key is not None else "")
 
+    # --- Phase 2c: core bespoke screen layouts -----------------------------
+    # Group A: a scrollable list via the shared rows() + a small bespoke detail band about the
+    # selected row. Faithful to each screen's landscape render()/docs/screens shot. Tap-to-open
+    # and drag-scroll are inherited from the generic touch() path; delete screens keep swipe-delete.
+
+    def logs(self, c, app, screen):
+        """Every log, with the selected one's tag / size / upload-state band beneath (faithful to logs.png)."""
+        files = screen.files(app)
+        if not files:
+            self.empty_state(c, *screen.empty_words())
+            return
+        screen.clamp(len(files), screen.VISIBLE)
+        band = self.row
+        self.rows(c, [screens.when(f["epoch"]) for f in files], screen.index, bottom=self.bottom - band)
+        active = files[screen.index]
+        y = self.bottom - band + (band - self.small.size) // 2
+        tag, color = (("REC", RED) if active["active"] else ("AIR", GOLD) if active.get("aircraft")
+                      else ("MESH", CYAN) if active.get("mesh") else ("LOCAL", AMBER) if active.get("local")
+                      else ("", GOLD))
+        x = self.edge
+        if tag:
+            x += c.text((x, y), tag, self.small, color) + 10
+        x += c.text((x, y), screens.size_text(active["size"]), self.small, GOLD) + 10
+        if not active["active"]:
+            marks = app.uploader.marks(active["name"], app.accounts()).values()
+            if "rejected" in marks:
+                c.text((x, y), ui_message("refused"), self.small, RED)
+            elif "waiting" in marks:
+                c.text((x, y), ui_message("waiting"), self.small, AMBER)
+
     # --- render dispatch ---------------------------------------------------
 
     def canvas(self):
@@ -425,6 +455,9 @@ class LandscapeUI:
         elif isinstance(screen, screens.Picker):
             self.picker(c, app, screen)
             self.last_path = "picker"
+        elif isinstance(screen, screens.Logs):
+            self.logs(c, app, screen)
+            self.last_path = "logs"
         elif hasattr(screen, "square"):
             screen.square(self, c, app)     # reuse the screen's widget-pure body, unmodified
             self.last_path = "square"
