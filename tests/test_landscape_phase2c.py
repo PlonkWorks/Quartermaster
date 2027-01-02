@@ -791,3 +791,43 @@ def test_finder_waiting_branch_when_signal_is_stale(tmp_path):
     app, ui = build_finder(tmp_path, device=mk_finder_device(rssi=None, last_seen=0.0))
     ui.render(app)
     assert ui.last_path == "finder"
+
+
+# --------------------------------------------------------------------------- #
+# Task C4: FoxMap (heat-trail map + side panel)
+# --------------------------------------------------------------------------- #
+
+def fox_map_reading(**kw):
+    base = dict(state="live", level=3, smoothed=-50,
+                trail=[(40.0, -75.0, -60), (40.0001, -75.0001, -52), (40.0002, -75.0002, -46)],
+                hot_spot=(40.0002, -75.0002, -46), steps=[-85, -75, -65, -55, -45, -35], now=3.0)
+    base.update(kw)
+    return base
+
+
+def build_foxmap(tmp_path, reading=None, fix=(40.0, -75.0)):
+    from tests.test_ui import make_app
+    from quartermaster.ui.fox_screen import FoxMap
+    app = make_app(tmp_path)
+    app.fox = _Fox(reading) if reading is not None else None
+    if fix is None:
+        app.gps.snapshot = lambda: {"valid": False}
+    else:
+        app.gps.snapshot = lambda: {"valid": True, "latitude": fix[0], "longitude": fix[1]}
+    ui = LandscapeUI()
+    app.landscape = ui
+    app.push(FoxMap({"transport": "wifi", "address": "aa:bb", "name": "Target AP"}))
+    return app, ui
+
+
+def test_foxmap_path_and_trail(tmp_path):
+    app, ui = build_foxmap(tmp_path, reading=fox_map_reading())
+    ui.render(app)
+    assert ui.last_path == "fox_map"
+
+
+def test_foxmap_no_position_branch(tmp_path):
+    # Empty trail and no GPS fix => the "Waiting for a GPS fix" branch, no crash.
+    app, ui = build_foxmap(tmp_path, reading=fox_map_reading(trail=[], hot_spot=None), fix=None)
+    ui.render(app)
+    assert ui.last_path == "fox_map"

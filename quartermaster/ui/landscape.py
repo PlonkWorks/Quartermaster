@@ -871,6 +871,112 @@ class LandscapeUI:
             tint = MUTED
         self.fox_meter(c, device_title(device), rssi, trend, tint, screen.peak, estimate, history, now)
 
+    def fox_map(self, c, app, screen):
+        """The fox-hunt trail, north up, each step colored by the heat heard there, with the
+        hottest spot and where you are — faithful to fox-hunt-map.png. The map fills a left box,
+        a text panel sits beside it. Ports the screen's own heat-coloring math (draw_route is
+        single-colour and would lose 'which way is hot')."""
+        hunt = app.fox
+        if hunt is None:
+            self.empty_state(c, ui_message("Device lost"), ui_message("It has not been heard for a while."))
+            return
+        r = hunt.snapshot()
+        fix = app.gps.snapshot()
+        here = (fix["latitude"], fix["longitude"]) if fix.get("valid") else None
+        trail, spot, steps = r.get("trail", []), r.get("hot_spot"), r.get("steps")
+        mx1 = self.size * 3 // 5
+        mb = (self.edge, self.top + 4, mx1, self.bottom)
+        c.rect(mb, fill=SURFACE, radius=6)
+        if here is None and not trail:
+            cx, cy = (mb[0] + mb[2]) // 2, (mb[1] + mb[3]) // 2
+            c.text_center(cx, cy - 12, ui_message("Waiting for a GPS fix"), self.bold, AMBER)
+            c.text_center(cx, cy + 12, ui_message("The trail starts once the GPS has one."), self.small, MUTED)
+        else:
+            self._fox_plot(c, mb, trail, spot, here, steps)
+        self._fox_side(c, mx1 + 14, self.top + 4, r, spot, here)
+
+    @staticmethod
+    def _fox_plot(c, box, trail, spot, here, steps):
+        import math
+        from quartermaster.modes import foxhunt
+        from quartermaster.ui.gfx import HEAT, HEAT_DIM, distance_m
+        x0, y0, x1, y1 = box
+        places = [p[:2] for p in trail] + ([here] if here else []) + ([spot[:2]] if spot else [])
+        if not places:
+            return
+        lat0 = sum(p[0] for p in places) / len(places)
+        lon0 = sum(p[1] for p in places) / len(places)
+        squash = math.cos(math.radians(lat0))
+
+        def meters(p):
+            return (p[1] - lon0) * 111320.0 * squash, (p[0] - lat0) * 110540.0
+        pts = [meters(p) for p in places]
+        reach = max([20.0] + [max(abs(a), abs(b)) for a, b in pts]) * 1.15
+        mid = ((x0 + x1) / 2, (y0 + y1) / 2)
+        scale = min(x1 - x0 - 24, y1 - y0 - 24) / 2 / reach
+
+        def xy(p):
+            a, b = meters(p)
+            return mid[0] + a * scale, mid[1] - b * scale
+        for ring in (0.5, 1.0):
+            rr = reach * scale * ring
+            c.draw.ellipse((mid[0] - rr, mid[1] - rr, mid[0] + rr, mid[1] + rr), outline=LINE)
+        level_of = (lambda v: foxhunt.level_for(v, steps)) if steps else (lambda v: 3)
+        drawn = [(xy(p[:2]), level_of(p[2])) for p in trail]
+        for (a, _), (b, level) in zip(drawn, drawn[1:]):
+            c.line((a[0], a[1], b[0], b[1]), fill=HEAT_DIM[level], width=3)
+        for (px, py), level in drawn:
+            c.draw.ellipse((px - 3, py - 3, px + 3, py + 3), fill=HEAT[level])
+        if spot and here and distance_m(here, spot[:2]) >= 5:
+            (ax, ay), (bx, by) = xy(here), xy(spot[:2])
+            length = math.hypot(bx - ax, by - ay) or 1.0
+            i = 0.0
+            while i < length:
+                s, e = i / length, min(1.0, (i + 5) / length)
+                c.line((ax + (bx - ax) * s, ay + (by - ay) * s, ax + (bx - ax) * e, ay + (by - ay) * e), fill=HEAT[6])
+                i += 10
+        if spot:
+            px, py = xy(spot[:2])
+            c.draw.ellipse((px - 8, py - 8, px + 8, py + 8), outline=HEAT[6], width=2)
+        if here:
+            px, py = xy(here)
+            c.draw.ellipse((px - 6, py - 6, px + 6, py + 6), outline=CYAN, width=2)
+            c.draw.ellipse((px - 2, py - 2, px + 2, py + 2), fill=TEXT)
+        nx, ny = x1 - 16, y0 + 8
+        c.draw.polygon([(nx, ny), (nx - 5, ny + 11), (nx + 5, ny + 11)], fill=GOLD)
+
+    def _fox_side(self, c, x, y, r, spot, here):
+        from quartermaster.modes import foxhunt
+        from quartermaster.ui.fox_screen import LEVEL_NAMES
+        from quartermaster.ui.gfx import HEAT, bearing, compass, distance_m, human_distance
+        from quartermaster.ui.screens.base import fmt_rssi
+        state, level = r.get("state"), r.get("level")
+        live = state in (foxhunt.LIVE, foxhunt.COASTING) and level is not None
+        c.text((x, y), LEVEL_NAMES[level] if live else ui_message("NOT HEARD"), font("display", 22),
+               HEAT[level] if live else AMBER, width=self.size - x - self.edge)
+        yy = y + 34
+        if live and r.get("smoothed") is not None:
+            c.text((x, yy), "%s dBm" % fmt_rssi(r["smoothed"]), font("monob", 20), TEXT)
+            yy += 30
+        yy += 8
+        c.text((x, yy), ui_message("HOTTEST SPOT"), self.small, FAINT)
+        yy += 24
+        if spot and here:
+            metres = distance_m(here, spot[:2])
+            way = ui_message("Here") if metres < 5 else "%s %s" % (human_distance(metres),
+                                                                   compass(bearing(here, spot[:2])))
+            c.text((x, yy), way, font("monob", 22), HEAT[6])
+            c.text((x, yy + 30), ui_message("%s dBm there") % fmt_rssi(spot[2]), self.small, MUTED)
+        elif spot:
+            c.text((x, yy), "%s dBm" % fmt_rssi(spot[2]), font("monob", 22), HEAT[6])
+            c.text((x, yy + 30), ui_message("Waiting for a GPS fix"), self.small, AMBER)
+        else:
+            c.text((x, yy), ui_message("Walk to start"), self.small, MUTED)
+            c.text((x, yy + 22), ui_message("the trail."), self.small, MUTED)
+        trail = r.get("trail", [])
+        walked = sum(distance_m(a[:2], b[:2]) for a, b in zip(trail, trail[1:]))
+        c.text((x, self.bottom - 24), ui_message("Trail %s") % human_distance(walked), self.small, FAINT)
+
     # --- render dispatch ---------------------------------------------------
 
     def canvas(self):
@@ -1023,6 +1129,9 @@ class LandscapeUI:
         elif isinstance(screen, ReconFinder):
             self.finder(c, app, screen)
             self.last_path = "finder"
+        elif isinstance(screen, FoxMap):
+            self.fox_map(c, app, screen)
+            self.last_path = "fox_map"
         elif hasattr(screen, "square"):
             screen.square(self, c, app)     # reuse the screen's widget-pure body, unmodified
             self.last_path = "square"
