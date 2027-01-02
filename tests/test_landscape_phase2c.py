@@ -737,3 +737,57 @@ def test_foxhunt_map_verb_opens_foxmap(tmp_path):
     btn = next(rect for key, rect in ui._footer_buttons if key == "M")
     ui.touch(Gesture("tap", (btn[0] + btn[2]) // 2, (btn[1] + btn[3]) // 2), app)
     assert isinstance(app.screen, FoxMap)           # M reached FoxHunt.handle -> opened FoxMap
+
+
+# --------------------------------------------------------------------------- #
+# Task C3: recon Finder signal meter (reuses fox_meter)
+# --------------------------------------------------------------------------- #
+
+class _FinderRecon:
+    """A recon session just real enough for Finder: device() and clock()."""
+    def __init__(self, device):
+        self._d = device
+
+    def device(self, transport, address):
+        return self._d
+
+    def clock(self):
+        return 100.0
+
+
+def mk_finder_device(rssi=-55, last_seen=100.0, **kw):
+    base = dict(rssi=rssi, last_seen=last_seen, rssi_history=[(72.0, -62), (88.0, -58), (99.0, -55)],
+                beacon=None, category=None, name="Beacon", transport="ble", address="aa:bb:cc",
+                vendor=None, label=None)
+    base.update(kw)
+    return base
+
+
+def build_finder(tmp_path, device):
+    from tests.test_ui import make_app
+    from quartermaster.ui.recon_screens import Finder
+    app = make_app(tmp_path)
+    app.recon = _FinderRecon(device)
+    ui = LandscapeUI()
+    app.landscape = ui
+    app.push(Finder("ble", "aa:bb:cc"))
+    return app, ui
+
+
+def test_finder_path_and_reading(tmp_path):
+    app, ui = build_finder(tmp_path, device=mk_finder_device(rssi=-55))
+    ui.render(app)
+    assert ui.last_path == "finder"
+
+
+def test_finder_lost_device_branch(tmp_path):
+    app, ui = build_finder(tmp_path, device=None)   # app.recon.device -> None -> "Device lost"
+    ui.render(app)
+    assert ui.last_path == "finder"
+
+
+def test_finder_waiting_branch_when_signal_is_stale(tmp_path):
+    # last_seen far in the past => reading() returns rssi None => the waiting/stale meter, no crash.
+    app, ui = build_finder(tmp_path, device=mk_finder_device(rssi=None, last_seen=0.0))
+    ui.render(app)
+    assert ui.last_path == "finder"

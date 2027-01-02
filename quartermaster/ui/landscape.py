@@ -857,6 +857,20 @@ class LandscapeUI:
         self.fox_meter(c, title, rssi, trend, tint, r.get("peak"), None,
                        r.get("history", ()), r.get("now", 0.0))
 
+    def finder(self, c, app, screen):
+        """The recon Finder: walk towards a device by its signal. Reuses fox_meter() (C2). When the
+        signal is None the meter shows a stale/waiting word instead of a trend (square.py:909)."""
+        from quartermaster.ui.recon_screens import device_title
+        device = app.recon.device(*screen.key)
+        if device is None:
+            self.empty_state(c, ui_message("Device lost"), ui_message("It has not been heard for a while."))
+            return
+        now, rssi, history, (trend, tint), estimate = screen.reading(app, device)
+        if rssi is None:
+            trend = ui_message("Signal stale") if device.get("rssi") is not None else ui_message("Waiting for signal")
+            tint = MUTED
+        self.fox_meter(c, device_title(device), rssi, trend, tint, screen.peak, estimate, history, now)
+
     # --- render dispatch ---------------------------------------------------
 
     def canvas(self):
@@ -1006,6 +1020,9 @@ class LandscapeUI:
         elif isinstance(screen, FoxHunt):
             self.fox_hunt(c, app, screen)
             self.last_path = "fox_hunt"
+        elif isinstance(screen, ReconFinder):
+            self.finder(c, app, screen)
+            self.last_path = "finder"
         elif hasattr(screen, "square"):
             screen.square(self, c, app)     # reuse the screen's widget-pure body, unmodified
             self.last_path = "square"
