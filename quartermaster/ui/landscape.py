@@ -486,6 +486,29 @@ class LandscapeUI:
         c.text((self.edge, y), "Wi-Fi" if d["transport"] == "wifi" else ui_message("Bluetooth"), self.small, MUTED)
         c.text_right(self.size - self.edge, y, fmt_rssi(d.get("rssi")), self.small, MUTED)
 
+    def drivealerts(self, c, app, screen):
+        """The running wardrive's alerts, newest first; tap one for its detail. Read-only list,
+        faithful to drive-alerts.png. touch() sets `chosen` (keep() re-syncs index by identity)."""
+        import time as _time
+        from quartermaster.ui.recon_screens import category_short, flood_title, fmt_rssi, rssi_color
+        alerts = screen.alerts(app)
+        if not alerts:
+            self.empty_state(c, ui_message("No alerts yet"),
+                             ui_message("Alerts of this wardrive are listed here, newest first."))
+            return
+        screen.keep(alerts)
+        band = self.row
+        entries = [((flood_title(shown) or shown.get("address") or "\u2014"),
+                    _time.strftime("%H:%M", _time.localtime(shown["time"])),
+                    AMBER if shown.get("flood") else MUTED) for shown in alerts]
+        self.rows(c, entries, screen.index, bottom=self.bottom - band)
+        shown = alerts[min(screen.index, len(alerts) - 1)]
+        y = self.bottom - band + (band - self.small.size) // 2
+        c.text((self.edge, y), category_short(shown["category"]), self.small, MUTED)
+        if not shown.get("flood"):
+            c.text_right(self.size - self.edge, y, "%s dBm" % fmt_rssi(shown.get("rssi")), self.small,
+                         rssi_color(shown.get("rssi")))
+
     # --- render dispatch ---------------------------------------------------
 
     def canvas(self):
@@ -607,6 +630,9 @@ class LandscapeUI:
         elif isinstance(screen, Recon):
             self.recon(c, app, screen)
             self.last_path = "recon"
+        elif isinstance(screen, DriveAlerts):
+            self.drivealerts(c, app, screen)
+            self.last_path = "drivealerts"
         elif hasattr(screen, "square"):
             screen.square(self, c, app)     # reuse the screen's widget-pure body, unmodified
             self.last_path = "square"

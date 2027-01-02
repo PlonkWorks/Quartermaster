@@ -96,6 +96,7 @@ class FakeApp:
         self.recon_running = kw.get("recon_running", False)
         self.cfg = kw.get("cfg") or _Cfg()
         self.gps = kw.get("gps") or _Gps()
+        self.drive = kw.get("drive")
 
     def log_files(self):
         return self._log_files
@@ -378,3 +379,65 @@ def test_recon_ready_card_not_tappable():
     app, ui = build_recon(running=False)
     ui.render(app)
     assert ui.row_at(ui.size // 2, (ui.top + ui.bottom) // 2) is None
+
+
+# --------------------------------------------------------------------------- #
+# Task A7: DriveAlerts
+# --------------------------------------------------------------------------- #
+
+class _Watch:
+    def __init__(self, alerts):
+        self._alerts = alerts
+
+    def alert_list(self):
+        return self._alerts
+
+    def quiet_left(self):
+        return 0
+
+
+class _Drive:
+    def __init__(self, alerts):
+        self.watch = _Watch(alerts)
+
+
+def mk_alert(address, *, category="flock", rssi=-50, flood=False):
+    return {"time": 0.0, "category": category, "confidence": recon_mod.STRONG, "count": 1,
+            "rssi": rssi, "flood": flood, "address": address}
+
+
+def build_drivealerts(alerts=None):
+    from quartermaster.ui.recon_screens import DriveAlerts
+    app = FakeApp(DriveAlerts(), drive=_Drive(alerts) if alerts is not None else None)
+    ui = LandscapeUI()
+    app.landscape = ui
+    return app, ui
+
+
+def test_drivealerts_renders_native_list_path():
+    app, ui = build_drivealerts([mk_alert("aa:bb"), mk_alert("cc:dd")])
+    ui.render(app)
+    assert ui.last_path == "drivealerts"
+
+
+def test_drivealerts_empty_shows_empty_state():
+    app, ui = build_drivealerts([])
+    ui.render(app)
+    assert ui.last_path == "drivealerts"
+
+
+def test_drivealerts_no_drive_not_crash():
+    app, ui = build_drivealerts(None)
+    ui.render(app)
+    assert ui.last_path == "drivealerts"
+
+
+def test_drivealerts_tap_row_opens_detail():
+    from quartermaster.ui.recon_screens import DriveAlertDetail
+    alerts = [mk_alert("aa:bb"), mk_alert("cc:dd")]
+    app, ui = build_drivealerts(alerts)
+    ui.render(app)
+    tap_listed_row(ui, app, 1)
+    assert app.screen.index == 1
+    assert app.screen.chosen is alerts[1]
+    assert len(app.pushed) == 1 and isinstance(app.pushed[0], DriveAlertDetail)

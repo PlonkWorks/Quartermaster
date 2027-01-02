@@ -1028,6 +1028,21 @@ class DriveAlerts(Screen, ListMixin):
             return True
         return super().handle(key, app)
 
+    def touch(self, gesture, app):
+        """Whisplay: tap an alert row to open its detail. Sets index AND chosen before opening,
+        because keep() re-syncs index to chosen (by identity) as new alerts arrive above it."""
+        ui = getattr(app, "landscape", None)
+        if ui is None or gesture.kind != "tap":
+            return False
+        alerts = self.alerts(app)
+        i = ui.row_at(gesture.x, gesture.y)
+        if i is None or not 0 <= i < len(alerts):
+            return False
+        self.index = i
+        self.chosen = alerts[i]
+        app.push(DriveAlertDetail(alerts[i]))
+        return True
+
 
 class DriveAlertDetail(Details):
     def __init__(self, shown):
