@@ -400,6 +400,22 @@ class AircraftRoute(Screen):
     def hints(self, app):
         return [("F/X", ui_message("Points")), ("Esc", ui_message("Back"))]
 
+    def touch(self, gesture, app):
+        """Whisplay: the positions list scrolls by dragging it — the 'F/X Points' keys have no
+        single-tap touch equivalent. A vertical drag advances self.top (pixel-accumulated, like
+        the shared list scroll); taps fall through to the footer (Esc)."""
+        ui = getattr(app, "landscape", None)
+        geom = getattr(ui, "_route_scroll", None)
+        if ui is None or geom is None or gesture.kind != "drag":
+            return False
+        step, count, visible = geom
+        ui._route_accum = getattr(ui, "_route_accum", 0.0) - gesture.dy   # finger up (dy<0) -> older
+        moved = int(ui._route_accum / step)
+        if moved:
+            ui._route_accum -= moved * step
+            self.top = max(0, min(self.top + moved, max(0, count - visible)))
+        return True
+
     def recent(self, here):
         """The positions heard, newest first, as (age in seconds, altitude, km from the user or None)."""
         now = self.viewer.mono()

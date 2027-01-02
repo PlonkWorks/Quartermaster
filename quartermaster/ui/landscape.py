@@ -1019,6 +1019,9 @@ class LandscapeUI:
         step = self.small.size + 10
         visible = max(1, (self.bottom - ry) // step)
         screen.top = max(0, min(screen.top, max(0, len(rows) - visible)))
+        # Record the list geometry so AircraftRoute.touch can drag-scroll it (the "F/X Points" keys
+        # have no single-tap touch equivalent).
+        self._route_scroll = (step, len(rows), visible)
         c.text((x, y + 132), screens.plural(len(rows), "position") + ui_message(" · newest first"), self.small, FAINT)
         for age_s, alt, km in rows[screen.top:screen.top + visible]:
             if ry + step > self.bottom:
@@ -1115,6 +1118,7 @@ class LandscapeUI:
         self.sync(screen)
         self._forget_rows()         # this frame's rows() calls re-record what is drawn
         self.last_banner_box = None  # re-recorded below if a banner/toast is shown this frame
+        self._route_scroll = None    # AircraftRoute list geometry (step, count, visible) for drag-scroll
         c = self.canvas()
         self.heading(c, app, screen)
         if isinstance(screen, screens.Home):

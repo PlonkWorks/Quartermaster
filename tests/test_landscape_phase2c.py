@@ -876,9 +876,10 @@ class _RouteViewer:
         return [p for part in self._parts for p in part]
 
 
-def build_route(points=True):
+def build_route(points=True, n=2):
     from quartermaster.ui.sky_screens import AircraftRoute
-    parts = [[(90.0, 40.0, -75.0, 35000), (95.0, 40.01, -75.01, 35000)]] if points else []
+    part = [(90.0 + i, 40.0 + i * 1e-4, -75.0 - i * 1e-4, 35000 + i) for i in range(n)]
+    parts = [part] if points else []
     viewer = _RouteViewer(parts, _RoutePlane() if points else None)
     app = FakeApp(AircraftRoute(viewer, "abc123"))
     ui = LandscapeUI()
@@ -903,3 +904,23 @@ def test_route_draws_positions_list_beside_map(tmp_path, drawn):
     app, ui = build_route(points=True)
     ui.render(app)
     assert any("newest first" in text for text in drawn)
+
+
+def test_route_positions_list_drag_scrolls(tmp_path):
+    # Review finding #3: "F/X Points" has no touch equivalent; a vertical drag must scroll the list.
+    app, ui = build_route(points=True, n=40)
+    ui.render(app)
+    assert app.screen.top == 0
+    ui.touch(Gesture("drag", ui.size * 3 // 4, ui.top + 200, 0, -ui.row * 6), app)   # finger up -> older
+    scrolled = app.screen.top
+    assert scrolled > 0
+    ui.render(app)
+    ui.touch(Gesture("drag", ui.size * 3 // 4, ui.top + 200, 0, ui.row * 6), app)     # finger down -> newer
+    assert app.screen.top < scrolled
+
+
+def test_route_drag_clamps_at_top(tmp_path):
+    app, ui = build_route(points=True, n=40)
+    ui.render(app)
+    ui.touch(Gesture("drag", ui.size * 3 // 4, ui.top + 200, 0, ui.row * 20), app)    # drag down at top
+    assert app.screen.top == 0                                                         # never negative
