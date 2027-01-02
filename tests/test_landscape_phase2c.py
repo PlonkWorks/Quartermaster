@@ -13,7 +13,7 @@ from quartermaster.ui.landscape import LandscapeUI
 from quartermaster.ui.recon_screens import Recon, ReconDetail
 from quartermaster.ui.screens.dialogs import TextInput
 from quartermaster.ui.screens.logs import Logs, LogDetail
-from quartermaster.ui.screens.uploads import Keys, PhoneSetup
+from quartermaster.ui.screens.uploads import Keys, PhoneSetup, Uploads
 from quartermaster.ui.screens.wardrive import Summary
 from quartermaster.ui.sky_screens import AircraftDetail, AircraftList, Captures
 from quartermaster.ui.whisplay import Gesture
@@ -75,6 +75,9 @@ class _Uploader:
     def marks(self, name, accounts):
         return dict(self._marks)
 
+    def clock(self):
+        return 0.0
+
 
 class FakeApp:
     """A stand-in exposing only the data methods a screen's landscape path touches."""
@@ -97,6 +100,7 @@ class FakeApp:
         self.cfg = kw.get("cfg") or _Cfg()
         self.gps = kw.get("gps") or _Gps()
         self.drive = kw.get("drive")
+        self.tests = {}
 
     def log_files(self):
         return self._log_files
@@ -441,3 +445,40 @@ def test_drivealerts_tap_row_opens_detail():
     assert app.screen.index == 1
     assert app.screen.chosen is alerts[1]
     assert len(app.pushed) == 1 and isinstance(app.pushed[0], DriveAlertDetail)
+
+
+# --------------------------------------------------------------------------- #
+# Task A8: Uploads (read-only per-service cards)
+# --------------------------------------------------------------------------- #
+
+def upload_status_full(**over):
+    from quartermaster.online import uploads as uploads_mod
+    services = {s: {"name": s.title(), "configured": True, "blocked": False, "last_state": "",
+                    "sent": 1, "waiting": 0, "refused": 0, "last": "OK"} for s in uploads_mod.SERVICES}
+    status = {"current": None, "queue_error": False, "keys": True, "files": True,
+              "waiting": 0, "next_try": 0, "auto": True, "services": services}
+    status.update(over)
+    return status
+
+
+def build_uploads(**over):
+    app = FakeApp(Uploads(), upload_status=upload_status_full(**over))
+    return app, LandscapeUI()
+
+
+def test_uploads_renders_native_card_path():
+    app, ui = build_uploads()
+    ui.render(app)
+    assert ui.last_path == "uploads"
+
+
+def test_uploads_no_keys_still_renders():
+    app, ui = build_uploads(keys=False)
+    ui.render(app)
+    assert ui.last_path == "uploads"
+
+
+def test_uploads_draws_no_tappable_rows():
+    app, ui = build_uploads()
+    ui.render(app)
+    assert ui.row_at(ui.size // 2, (ui.top + ui.bottom) // 2) is None

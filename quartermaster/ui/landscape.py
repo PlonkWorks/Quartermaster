@@ -509,6 +509,36 @@ class LandscapeUI:
             c.text_right(self.size - self.edge, y, "%s dBm" % fmt_rssi(shown.get("rssi")), self.small,
                          rssi_color(shown.get("rssi")))
 
+    def uploads(self, c, app, screen):
+        """Each upload site: its key state, what it has taken and what it said last. Read-only —
+        OK uploads all saved, T tests keys, K opens Keys (footer verbs). Faithful to upload-sites.png."""
+        from quartermaster.online import uploads as uploads_mod
+        from quartermaster.ui.screens.uploads import test_line
+        status = app.upload_status()
+        text, color = screen.headline(status, app.uploader.clock())
+        y = self.paragraph(c, text, self.top, color=color, face=self.small,
+                           end=self.top + 2 * (self.small.size + 4)) + 4
+        services = uploads_mod.SERVICES
+        ch = max(self.small.size * 3, (self.bottom - y) // max(1, len(services)))
+        for service in services:
+            info = status["services"][service]
+            refused = info["blocked"] or info["last_state"] == uploads_mod.AUTH
+            c.rect((self.edge, y, self.size - self.edge, y + ch - 8), fill=SURFACE, radius=8)
+            c.text((self.edge + 10, y + 8), info["name"], self.body, TEXT)
+            label, tint = ((ui_message("NO KEY"), MUTED) if not info["configured"]
+                           else (ui_message("KEY REFUSED"), RED) if refused
+                           else (ui_message("KEY SAVED"), GOLD))
+            c.text_right(self.size - self.edge - 10, y + 10, label, self.small, tint)
+            counts = "%d %s · %d %s · %d %s" % (info["sent"], ui_message("sent"), info["waiting"],
+                                                ui_message("waiting"), info["refused"], ui_message("refused"))
+            c.text((self.edge + 10, y + 8 + self.body.size + 4), counts, self.small, MUTED)
+            line = test_line(app, service)
+            if line is None:
+                line = (info["last"], MUTED) if info["last"] else (ui_message("Ready"), FAINT)
+            c.text_right(self.size - self.edge - 10, y + 8 + self.body.size + 4,
+                         c.fit(line[0], self.size - 120, self.small), self.small, line[1])
+            y += ch
+
     # --- render dispatch ---------------------------------------------------
 
     def canvas(self):
@@ -633,6 +663,9 @@ class LandscapeUI:
         elif isinstance(screen, DriveAlerts):
             self.drivealerts(c, app, screen)
             self.last_path = "drivealerts"
+        elif isinstance(screen, screens.Uploads):
+            self.uploads(c, app, screen)
+            self.last_path = "uploads"
         elif hasattr(screen, "square"):
             screen.square(self, c, app)     # reuse the screen's widget-pure body, unmodified
             self.last_path = "square"
