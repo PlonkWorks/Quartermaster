@@ -12,7 +12,7 @@ from PIL import Image
 
 from quartermaster.system.language import message as ui_message
 from quartermaster.ui import icons, screens
-from quartermaster.ui.gfx import (AMBER, CYAN, FAINT, GOLD, GOLD_INK, GREEN, LINE, MUTED, RED, SURFACE, SURFACE_2, TEXT, Canvas, font,
+from quartermaster.ui.gfx import (AMBER, CYAN, FAINT, GOLD, GOLD_INK, GREEN, LINE, MUTED, RED, SURFACE, SURFACE_2, TEXT, ago, Canvas, font,
                                   H as PANEL_LOGICAL_H, W as PANEL_LOGICAL_W)
 from quartermaster.ui.keys import Key
 from quartermaster.ui.screens.base import WHITE
@@ -20,7 +20,7 @@ from quartermaster.ui.screens.base import WHITE
 from quartermaster.ui.fox_screen import FoxHunt, FoxMap
 from quartermaster.ui.recon_screens import DriveAlerts, Finder as ReconFinder, Recon
 from quartermaster.ui.screens.system_clock import SystemClock
-from quartermaster.ui.sky_screens import AircraftList, AircraftRoute, Captures
+from quartermaster.ui.sky_screens import AircraftList, AircraftRoute, Captures, far, feet, knots, state_words
 
 
 class LandscapeUI:
@@ -396,6 +396,28 @@ class LandscapeUI:
         c.text((self.edge, y), "%s  %s" % (screens.size_text(entry["size"]), screen.kinds(entry)),
                self.small, GOLD, width=self.size - 2 * self.edge)
 
+    def aircraft(self, c, app, screen):
+        """Aircraft heard, nearest/latest first; tap one to open it. The Cardputer's per-row
+        columns (altitude, speed, distance, age) can't ride the shared single-value row, so the
+        selected aircraft's numbers move to a band below (see Ruling in the plan ledger)."""
+        screen.notice(app)
+        status, rows = screen.viewer.status(), screen.rows(app)
+        if not rows:
+            self.empty_state(c, *state_words(status))
+            return
+        band = 2 * (self.small.size + 4) + 6
+        entries = [(seen.name, far(km, angle), GOLD if km is not None else FAINT)
+                   for seen, km, angle in rows]
+        self.rows(c, entries, screen.index, bottom=self.bottom - band)
+        seen, km, angle = rows[screen.index]
+        y = self.bottom - band + 3
+        c.text((self.edge, y), "%s   %s" % (feet(seen.altitude), knots(seen.gs)), self.small, TEXT,
+               width=self.size - 2 * self.edge)
+        c.text((self.edge, y + self.small.size + 4), far(km, angle), self.small,
+               GOLD if km is not None else FAINT)
+        c.text_right(self.size - self.edge, y + self.small.size + 4, ago(screen.viewer.mono() - seen.last),
+                     self.small, MUTED)
+
     # --- render dispatch ---------------------------------------------------
 
     def canvas(self):
@@ -508,6 +530,9 @@ class LandscapeUI:
         elif isinstance(screen, Captures):
             self.captures(c, app, screen)
             self.last_path = "captures"
+        elif isinstance(screen, AircraftList):
+            self.aircraft(c, app, screen)
+            self.last_path = "aircraft"
         elif hasattr(screen, "square"):
             screen.square(self, c, app)     # reuse the screen's widget-pure body, unmodified
             self.last_path = "square"

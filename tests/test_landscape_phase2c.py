@@ -12,7 +12,7 @@ from quartermaster.ui.landscape import LandscapeUI
 from quartermaster.ui.screens.dialogs import TextInput
 from quartermaster.ui.screens.logs import Logs, LogDetail
 from quartermaster.ui.screens.uploads import Keys, PhoneSetup
-from quartermaster.ui.sky_screens import Captures
+from quartermaster.ui.sky_screens import AircraftDetail, AircraftList, Captures
 from quartermaster.ui.whisplay import Gesture
 
 
@@ -35,6 +35,7 @@ class FakeApp:
     """A stand-in exposing only the data methods a screen's landscape path touches."""
 
     square = None
+    landscape = None
 
     def __init__(self, screen, **kw):
         self.screen = screen
@@ -44,6 +45,7 @@ class FakeApp:
         self._log_files = kw.get("log_files", [])
         self.uploader = _Uploader(kw.get("marks"))
         self._accounts = kw.get("accounts", {})
+        self._sky_viewer = kw.get("sky_viewer")
 
     def log_files(self):
         return self._log_files
@@ -59,6 +61,15 @@ class FakeApp:
 
     def pop(self):
         self.popped += 1
+
+    def sky_open(self):
+        return self._sky_viewer
+
+    def sky_close(self):
+        pass
+
+    def toast(self, *a, **k):
+        pass
 
 
 def tap_row(ui, app, visible_i):
@@ -162,3 +173,72 @@ def test_captures_empty_shows_empty_state_not_crash(monkeypatch):
     app, ui = build_captures()
     ui.render(app)
     assert ui.last_path == "captures"
+
+
+# --------------------------------------------------------------------------- #
+# Task A4: AircraftList
+# --------------------------------------------------------------------------- #
+
+class _Plane:
+    def __init__(self, hexid, name, altitude=35000, gs=450.0, last=0.0):
+        self.hex = hexid
+        self.name = name
+        self.altitude = altitude
+        self.gs = gs
+        self.last = last
+        self.flight = name
+
+
+class _SkyViewer:
+    note = ""
+    capture = None
+
+    def __init__(self, planes):
+        self._planes = planes
+
+    def status(self):
+        return {"capture": None, "listening": True, "detail": "", "raw": True}
+
+    def planes(self, order, here):
+        return self._planes
+
+    def here(self):
+        return None
+
+    def mono(self):
+        return 100.0
+
+
+def build_aircraft(planes):
+    viewer = _SkyViewer(planes)
+    app = FakeApp(None, sky_viewer=viewer)
+    app.screen = AircraftList(app)           # __init__ calls app.sky_open()
+    ui = LandscapeUI()
+    app.landscape = ui                       # a screen's touch() hit-tests via app.landscape
+    return app, ui
+
+
+def two_planes():
+    return [(_Plane("abc123", "UAL1"), 12.0, 90.0), (_Plane("def456", "DAL2"), 3.4, 270.0)]
+
+
+def test_aircraft_renders_native_list_path():
+    app, ui = build_aircraft(two_planes())
+    ui.render(app)
+    assert ui.last_path == "aircraft"
+
+
+def test_aircraft_empty_shows_empty_state_not_crash():
+    app, ui = build_aircraft([])
+    ui.render(app)
+    assert ui.last_path == "aircraft"
+
+
+def test_aircraft_tap_row_opens_that_aircraft():
+    app, ui = build_aircraft(two_planes())
+    ui.render(app)
+    tap_row(ui, app, 1)
+    assert app.screen.index == 1
+    assert len(app.pushed) == 1
+    assert isinstance(app.pushed[0], AircraftDetail)
+    assert app.pushed[0].code == "def456"

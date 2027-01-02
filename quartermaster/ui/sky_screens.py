@@ -339,6 +339,24 @@ class AircraftList(Screen, ListMixin):
             return super().handle(key, app)
         return True
 
+    def touch(self, gesture, app):
+        """Whisplay: tap a row to open that aircraft. Sets index AND chosen before opening,
+        because rows() re-syncs index to chosen on every read — a bare index tap (the generic
+        path) would snap back to the previously chosen row."""
+        ui = getattr(app, "landscape", None)
+        if ui is None or gesture.kind != "tap":
+            return False
+        i = ui.row_at(gesture.x, gesture.y)
+        if i is None:
+            return False
+        rows = self.rows(app)
+        if not 0 <= i < len(rows):
+            return False
+        self.index = i
+        self.chosen = rows[i][0].hex
+        app.push(AircraftDetail(self.viewer, rows[i][0].hex))
+        return True
+
     def closed(self, app):
         app.sky_close()
 
