@@ -362,7 +362,7 @@ class LandscapeUI:
         from quartermaster.online import accounts
         from quartermaster.ui.screens.uploads import FIELD_SERVICE, test_line
         saved = app.accounts()
-        entries = [(ui_message("Set up from a phone or PC"), ui_message("Easiest \u203a"), GOLD)]
+        entries = [(ui_message("Set up from a phone or PC"), ui_message("Easiest  \u203a"), GOLD)]
         for field, label, _ in accounts.FIELDS:
             value = saved.get(field, "")
             entries.append((label, accounts.masked(value) if value else ui_message("Not set"),
@@ -378,7 +378,7 @@ class LandscapeUI:
             c.text((self.edge, y), ui_message("Find it at ") + where, self.small, MUTED,
                    width=self.size - 2 * self.edge)
             line = test_line(app, FIELD_SERVICE[field])
-            text, color = line or (ui_message("Choose Test to check the key works."), FAINT)
+            text, color = line or (ui_message("Press T to check that the key works."), FAINT)
             c.text((self.edge, y + self.small.size + 4), text, self.small, color, width=self.size - 2 * self.edge)
 
     def captures(self, c, app, screen):
@@ -386,7 +386,7 @@ class LandscapeUI:
         entries = screen.entries()
         if not entries:
             self.empty_state(c, ui_message("No captures saved yet"),
-                             ui_message("Local track/frame files. U opens saved wardrive aircraft logs for upload."))
+                             ui_message("These are local track/frame files. U opens saved wardrive aircraft logs for upload."))
             return
         screen.clamp(len(entries), screen.VISIBLE)
         band = self.row
@@ -458,7 +458,6 @@ class LandscapeUI:
                     c.text((96, y), line, self.small, color)
                     y += self.small.size + 3
                 y += 5
-            self.paragraph(c, ui_message("Press Start to begin recon."), y + 6, color=GOLD, face=self.small)
             return
         summary = r.summary()
         tiles = [(ui_message("FLAGGED"), summary["flagged"], AMBER if summary["flagged"] else TEXT),
@@ -529,7 +528,7 @@ class LandscapeUI:
                            else (ui_message("KEY REFUSED"), RED) if refused
                            else (ui_message("KEY SAVED"), GOLD))
             c.text_right(self.size - self.edge - 10, y + 10, label, self.small, tint)
-            counts = "%d %s · %d %s · %d %s" % (info["sent"], ui_message("sent"), info["waiting"],
+            counts = "%d %s · %d %s · %d %s" % (info["sent"], ui_message("Sent").lower(), info["waiting"],
                                                 ui_message("waiting"), info["refused"], ui_message("refused"))
             c.text((self.edge + 10, y + 8 + self.body.size + 4), counts, self.small, MUTED)
             line = test_line(app, service)
@@ -544,9 +543,7 @@ class LandscapeUI:
         card's full detail fills the band. D1: tap a radio card to choose its assignment, a cap
         card to switch it; other cards just select (band shows detail). Faithful to hardware.png."""
         cards = screen.cards(app)
-        if not cards:
-            self.empty_state(c, ui_message("No hardware found"),
-                             ui_message("Radios, GPS and nodes show up here as they are found."))
+        if not cards:                       # cards() always appends GPS + Bluetooth, so this is defensive
             return
         screen.top = max(0, min(screen.top, len(cards) - 1))
         band = 2 * (self.small.size + 4) + 6
