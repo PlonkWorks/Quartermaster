@@ -772,6 +772,14 @@ def test_foxhunt_is_faithful_composite_not_meter(tmp_path):
     assert ui.last_path == "fox_hunt"
 
 
+def test_foxhunt_fills_the_panel_no_blank_band(tmp_path):
+    # Aaron 2027-01-01: FoxHunt is re-laid to fill the 640x480 panel, not pinned as a strict 2x that
+    # left a ~130px blank band. Its sections must reach down near the footer (440). Guards the fill.
+    ui = LandscapeUI()
+    assert ui._FOX_TRACE[3] >= 420                     # the trace (bottom section) reaches the footer
+    assert ui.bottom - ui._FOX_BOTTOM <= 12            # content stops just under the footer line
+
+
 def test_foxhunt_lost_device_branch(tmp_path):
     app, ui = build_foxhunt(tmp_path, reading=None)   # app.fox is None -> "Device lost" empty_state
     ui.render(app)
