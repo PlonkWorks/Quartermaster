@@ -555,6 +555,54 @@ class LandscapeUI:
             self.paragraph(c, sel["detail"], self.bottom - band + 4,
                            color=sel.get("detail_color", MUTED), face=self.small)
 
+    def phonesetup(self, c, app, screen):
+        """The setup page's QR + URL + PIN, or why it can't show one. Read-only; Esc closes the
+        page. Faithful to phone-setup.png, reusing PhoneSetup's own copy (no new catalog strings)."""
+        import time as _time
+        from quartermaster.online import qr
+        if _time.monotonic() - screen.checked > 3:
+            screen.check(app)
+        if screen.error:
+            self.empty_state(c, ui_message("Setup page unavailable"), screen.error)
+            return
+        if screen.server is None or not screen.addresses:
+            self.empty_state(c, ui_message("Not on a network"),
+                             ui_message("Join Wi-Fi first in Settings > Home Wi-Fi. This screen updates by itself. You "
+                                        "can also type keys on the Cardputer."))
+            return
+        url = "http://%s:%d" % (screen.addresses[0], screen.server.port)
+        link = "%s/#%s" % (url, screen.server.pin)
+        if screen.code[0] != link:
+            try:
+                screen.code = (link, qr.image(link, scale=6, border=2))
+            except ValueError:
+                screen.code = (link, None)
+        picture = screen.code[1]
+        x = self.edge
+        if picture is not None:
+            c.paste(picture, (self.edge, self.top + 6))
+            x = self.edge + picture.width + 18
+        y = self.top + 8
+        c.text((x, y), ui_message("Scan with your phone"), self.bold, GOLD)
+        y += self.bold.size + 8
+        c.text((x, y), ui_message("or open this in a browser:"), self.small, MUTED)
+        y += self.small.size + 4
+        c.text((x, y), url, self.body, TEXT, width=self.size - x - self.edge)
+        y += self.body.size + 12
+        c.text((x, y), "PIN", self.small, MUTED)
+        c.text((x, y + self.small.size + 4), "%s %s" % (screen.server.pin[:3], screen.server.pin[3:]),
+               font("display", 40), GOLD)
+        y += self.small.size + 4 + 52
+        if screen.server.locked:
+            status, color = ui_message("Too many wrong PINs. Reopen this screen."), RED
+        elif screen.server.saves:
+            status, color = ui_message("Saved from the page \u2713"), GREEN
+        elif screen.server.visits:
+            status, color = ui_message("Page opened"), GREEN
+        else:
+            status, color = ui_message("Waiting for your phone\u2026"), MUTED
+        self.paragraph(c, status, y, color=color, face=self.small)
+
     # --- render dispatch ---------------------------------------------------
 
     def canvas(self):
@@ -685,6 +733,9 @@ class LandscapeUI:
         elif isinstance(screen, screens.Hardware):
             self.hardware(c, app, screen)
             self.last_path = "hardware"
+        elif isinstance(screen, screens.PhoneSetup):
+            self.phonesetup(c, app, screen)
+            self.last_path = "phonesetup"
         elif hasattr(screen, "square"):
             screen.square(self, c, app)     # reuse the screen's widget-pure body, unmodified
             self.last_path = "square"

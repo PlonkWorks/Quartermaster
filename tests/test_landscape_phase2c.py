@@ -531,3 +531,48 @@ def test_hardware_tap_radio_card_invokes_choose_radio(tmp_path, monkeypatch):
     tap_listed_row(ui, app, radios[0])
     assert app.screen.top == radios[0]
     assert len(called) == 1 and called[0] is cards[radios[0]]["radio"]
+
+
+# --------------------------------------------------------------------------- #
+# Task B1: PhoneSetup (QR / PIN page)
+# --------------------------------------------------------------------------- #
+
+class _SetupServer:
+    port = 8080
+    pin = "135790"
+    locked = False
+    saves = 0
+    visits = 0
+
+    def start(self):
+        return self
+
+    def stop(self):
+        pass
+
+
+def build_phonesetup(on_network=False):
+    app = FakeApp(None)
+    if on_network:
+        app.hw.addresses = lambda: ["192.168.1.5"]
+        app.setup_server = lambda: _SetupServer()
+    app.screen = PhoneSetup(app)        # __init__ calls check() -> app.hw.addresses()/setup_server()
+    ui = LandscapeUI()
+    app.landscape = ui
+    return app, ui
+
+
+def test_phonesetup_no_network_shows_empty_state():
+    app, ui = build_phonesetup(on_network=False)
+    ui.render(app)
+    assert ui.last_path == "phonesetup"
+    assert app.screen.server is None
+
+
+def test_phonesetup_on_network_renders_qr_and_pin():
+    app, ui = build_phonesetup(on_network=True)
+    ui.render(app)
+    assert ui.last_path == "phonesetup"
+    assert app.screen.server is not None
+    # The QR link was computed for the running server (PIN embedded).
+    assert app.screen.code[0] == "http://192.168.1.5:8080/#135790"
