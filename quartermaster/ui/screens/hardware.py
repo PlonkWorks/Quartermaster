@@ -608,6 +608,30 @@ class Hardware(Screen):
             return True
         return super().handle(key, app)
 
+    def touch(self, gesture, app):
+        """Whisplay (D1): tap a card to act on it. A radio card opens its assignment picker, a
+        remembered-cap card switches the cap; any other card just selects (the landscape band
+        then shows its detail). Mirrors handle(ENTER) without a keyboard Key. `top` is the
+        selected card, so tapping sets it first."""
+        ui = getattr(app, "landscape", None)
+        if ui is None or gesture.kind != "tap":
+            return False
+        i = ui.row_at(gesture.x, gesture.y)
+        cards = self.cards(app)
+        if i is None or not 0 <= i < len(cards):
+            return False
+        self.top = i
+        card = cards[i]
+        if card.get("switch_cap"):
+            from quartermaster.ui.cap_switch import CapSwitch
+            app.push(CapSwitch(getattr(app, "_cap_remembered_profile", None)))
+            return True
+        radio = card.get("radio")
+        if radio is not None:
+            from quartermaster.ui.screens.radio_assignments import choose_radio
+            choose_radio(app, radio)
+        return True
+
 
 def hackrf_ready(app):
     """USB identity and installed tools only; the receiver probes capabilities on its worker thread."""

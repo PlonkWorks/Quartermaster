@@ -482,3 +482,52 @@ def test_uploads_draws_no_tappable_rows():
     app, ui = build_uploads()
     ui.render(app)
     assert ui.row_at(ui.size // 2, (ui.top + ui.bottom) // 2) is None
+
+
+# --------------------------------------------------------------------------- #
+# Task A9: Hardware (D1 — tap a card to act). Real App (cards(app) is data-heavy).
+# --------------------------------------------------------------------------- #
+
+def build_hardware(tmp_path, **settings):
+    from tests.test_ui import make_app
+    from quartermaster.ui.screens.hardware import Hardware
+    app = make_app(tmp_path, **settings)
+    app.push(Hardware())
+    ui = LandscapeUI()
+    app.landscape = ui
+    return app, ui
+
+
+def test_hardware_renders_native_card_path(tmp_path):
+    app, ui = build_hardware(tmp_path)
+    ui.render(app)
+    assert ui.last_path == "hardware"
+
+
+def test_hardware_tap_non_radio_card_selects_it(tmp_path):
+    app, ui = build_hardware(tmp_path)
+    ui.render(app)
+    cards = app.screen.cards(app)
+    i = next(k for k, card in enumerate(cards) if not card.get("radio") and not card.get("switch_cap"))
+    screen = app.screen
+    tap_listed_row(ui, app, i)
+    assert app.screen is screen          # no navigation off Hardware
+    assert screen.top == i               # but the card is now selected (band shows its detail)
+
+
+def test_hardware_tap_radio_card_invokes_choose_radio(tmp_path, monkeypatch):
+    # D1 wiring: tapping a radio card selects it and routes to choose_radio with that radio.
+    # (choose_radio's own outcome — picker vs. toast — depends on a radio_id the fake lacks.)
+    app, ui = build_hardware(tmp_path)
+    ui.render(app)
+    cards = app.screen.cards(app)
+    radios = [k for k, card in enumerate(cards) if card.get("radio")]
+    if not radios:
+        import pytest
+        pytest.skip("fake hardware exposes no assignable radio")
+    called = []
+    from quartermaster.ui.screens import radio_assignments
+    monkeypatch.setattr(radio_assignments, "choose_radio", lambda a, r: called.append(r))
+    tap_listed_row(ui, app, radios[0])
+    assert app.screen.top == radios[0]
+    assert len(called) == 1 and called[0] is cards[radios[0]]["radio"]

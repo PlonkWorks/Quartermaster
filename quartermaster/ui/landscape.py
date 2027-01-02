@@ -539,6 +539,25 @@ class LandscapeUI:
                          c.fit(line[0], self.size - 120, self.small), self.small, line[1])
             y += ch
 
+    def hardware(self, c, app, screen):
+        """Every radio / GPS / node as a tappable card: tag + title + short status; the tapped
+        card's full detail fills the band. D1: tap a radio card to choose its assignment, a cap
+        card to switch it; other cards just select (band shows detail). Faithful to hardware.png."""
+        cards = screen.cards(app)
+        if not cards:
+            self.empty_state(c, ui_message("No hardware found"),
+                             ui_message("Radios, GPS and nodes show up here as they are found."))
+            return
+        screen.top = max(0, min(screen.top, len(cards) - 1))
+        band = 2 * (self.small.size + 4) + 6
+        entries = [("%s  %s" % (card.get("tag", ""), card["title"]),
+                    card.get("right") or "", card.get("color", MUTED)) for card in cards]
+        self.rows(c, entries, screen.top, bottom=self.bottom - band)
+        sel = cards[screen.top]
+        if sel.get("detail"):
+            self.paragraph(c, sel["detail"], self.bottom - band + 4,
+                           color=sel.get("detail_color", MUTED), face=self.small)
+
     # --- render dispatch ---------------------------------------------------
 
     def canvas(self):
@@ -666,6 +685,9 @@ class LandscapeUI:
         elif isinstance(screen, screens.Uploads):
             self.uploads(c, app, screen)
             self.last_path = "uploads"
+        elif isinstance(screen, screens.Hardware):
+            self.hardware(c, app, screen)
+            self.last_path = "hardware"
         elif hasattr(screen, "square"):
             screen.square(self, c, app)     # reuse the screen's widget-pure body, unmodified
             self.last_path = "square"
