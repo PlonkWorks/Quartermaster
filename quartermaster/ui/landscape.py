@@ -110,7 +110,10 @@ class LandscapeUI:
         return x0 <= x <= x1 and y0 <= y <= y1
 
     # Hint labels that are not already a key name, mapped to the key a footer tap must send.
-    FOOTER_KEYS = {"OK": "ENTER", "Esc": "ESC", "Space": "SPACE"}
+    # "Tab" cycles a single control (Logs type, AircraftList order, Wardrive live filter) — without
+    # this entry the drawn footer button is inert on a touch-only device. (Two-key hints like "F/X"
+    # and "Z/C" stay keyboard-only: one tap cannot express prev/next — tracked for a touch affordance.)
+    FOOTER_KEYS = {"OK": "ENTER", "Esc": "ESC", "Space": "SPACE", "Tab": "TAB"}
 
     def footer(self, c, app, screen):
         """Draw each hint verb as a tappable keycap button pinned to the bottom band.

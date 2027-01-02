@@ -670,6 +670,17 @@ def test_wardrive_banner_is_drawn_and_reserves_space(tmp_path, monkeypatch):
     assert ui.last_banner_box is not None                        # the banner strip was reserved + drawn
 
 
+def test_wardrive_tab_footer_button_cycles_the_live_filter(tmp_path):
+    # Review finding: the "Tab" footer hint was inert on touch (FOOTER_KEYS lacked it), so the
+    # All/Wi-Fi/BT live filter (and Logs type-filter, AircraftList order) was unreachable by touch.
+    app, ui = build_wardrive(tmp_path)
+    ui.render(app)
+    before = app.screen.filter
+    tab = next(rect for key, rect in ui._footer_buttons if key == "Tab")
+    ui.touch(Gesture("tap", (tab[0] + tab[2]) // 2, (tab[1] + tab[3]) // 2), app)
+    assert app.screen.filter != before        # "Tab" reached Wardrive.handle -> NEXT filter
+
+
 def test_restored_toast_banner_is_drawn_on_other_screens(tmp_path, drawn):
     # D2: the landscape UI used to drop toasts/banners entirely; notice_strip restores them.
     import time as _time
