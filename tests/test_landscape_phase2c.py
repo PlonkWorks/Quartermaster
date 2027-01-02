@@ -831,3 +831,64 @@ def test_foxmap_no_position_branch(tmp_path):
     app, ui = build_foxmap(tmp_path, reading=fox_map_reading(trail=[], hot_spot=None), fix=None)
     ui.render(app)
     assert ui.last_path == "fox_map"
+
+
+# --------------------------------------------------------------------------- #
+# Task C5: AircraftRoute (map + positions list, side by side)
+# --------------------------------------------------------------------------- #
+
+class _RoutePlane:
+    name = "UAL123"
+    track = 90.0
+    gs = 450.0
+    lat = 40.0
+    lon = -75.0
+
+
+class _RouteViewer:
+    def __init__(self, parts, seen):
+        self._parts, self._seen = parts, seen
+
+    def find(self, code):
+        return self._seen
+
+    def here(self):
+        return None                       # no receiver GPS => simplest path (no kilometers())
+
+    def parts(self, code):
+        return self._parts
+
+    def mono(self):
+        return 100.0
+
+    def track(self, code):
+        return [p for part in self._parts for p in part]
+
+
+def build_route(points=True):
+    from quartermaster.ui.sky_screens import AircraftRoute
+    parts = [[(90.0, 40.0, -75.0, 35000), (95.0, 40.01, -75.01, 35000)]] if points else []
+    viewer = _RouteViewer(parts, _RoutePlane() if points else None)
+    app = FakeApp(AircraftRoute(viewer, "abc123"))
+    ui = LandscapeUI()
+    app.landscape = ui
+    return app, ui
+
+
+def test_route_path_with_positions(tmp_path):
+    app, ui = build_route(points=True)
+    ui.render(app)
+    assert ui.last_path == "route"
+
+
+def test_route_no_position_branch(tmp_path):
+    app, ui = build_route(points=False)
+    ui.render(app)                        # "No position heard yet.", no crash
+    assert ui.last_path == "route"
+
+
+def test_route_draws_positions_list_beside_map(tmp_path, drawn):
+    # Faithful to aircraft-route.png: positions list is drawn alongside the map, not a mode switch.
+    app, ui = build_route(points=True)
+    ui.render(app)
+    assert any("newest first" in text for text in drawn)

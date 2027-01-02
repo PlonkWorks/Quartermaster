@@ -977,6 +977,54 @@ class LandscapeUI:
         walked = sum(distance_m(a[:2], b[:2]) for a, b in zip(trail, trail[1:]))
         c.text((x, self.bottom - 24), ui_message("Trail %s") % human_distance(walked), self.small, FAINT)
 
+    def route(self, c, app, screen):
+        """An aircraft's ground track fitted into a left map box, with its last-fix info and the
+        positions heard laid out beside it (faithful to aircraft-route.png — side by side, not a
+        mode switch). Reuses sky_screens.draw_route + route_legend; the native width fits both."""
+        from quartermaster.ui import sky_screens
+        viewer = screen.viewer
+        seen, here = viewer.find(screen.code), viewer.here()
+        parts = viewer.parts(screen.code)
+        points = [point for part in parts for point in part]
+        age = max(0, viewer.mono() - points[-1][0]) if points else None
+        stale = age is not None and age > sky_screens.STALE_SECONDS
+        mx1 = self.size * 3 // 5
+        mono = font("mono", 14)
+        layout = sky_screens.draw_route(c, (self.edge, self.top + 2, mx1, self.bottom), parts, here, mono,
+                                        seen.track if seen is not None else None, stale)
+        x, y = mx1 + 14, self.top + 2
+        right = self.size - self.edge
+        if not points:
+            c.text((x, y + 12), ui_message("No position heard yet."), self.body, MUTED, width=right - x)
+            c.text((x, y + 48), ui_message("Track needs decoded aircraft positions."), self.small, FAINT,
+                   width=right - x)
+            return
+        c.text((x, y), ui_message("Last fix %s ago") % ago(age), self.bold, AMBER if stale else CYAN)
+        c.text((x, y + 26), "%s · %s" % (feet(points[-1][3]), knots(seen.gs if seen else None)), mono, TEXT,
+               width=right - x)
+        km, angle = sky_screens.place(seen, here) if seen else (None, None)
+        c.text((x, y + 48), (ui_message("From you: ") + far(km, angle)) if here is not None
+               else ui_message("No receiver GPS fix"), self.small, MUTED if here is not None else AMBER,
+               width=right - x)
+        sky_screens.route_legend(c, x, y + 72, self.small)
+        c.text((x, y + 94), ui_message("Gaps = no position"), self.small, FAINT)
+        c.text((x, y + 112), ui_message("Receiver off map") if here is not None and layout["receiver"] is None
+               else ui_message("+ You") if layout["receiver"] is not None else ui_message("Track centered"),
+               self.small, GREEN if layout["receiver"] is not None else FAINT)
+        rows = screen.recent(here)
+        ry = y + 140
+        step = self.small.size + 10
+        visible = max(1, (self.bottom - ry) // step)
+        screen.top = max(0, min(screen.top, max(0, len(rows) - visible)))
+        c.text((x, y + 132), screens.plural(len(rows), "position") + ui_message(" · newest first"), self.small, FAINT)
+        for age_s, alt, km in rows[screen.top:screen.top + visible]:
+            if ry + step > self.bottom:
+                break
+            c.text((x, ry), ago(age_s), mono, MUTED)
+            c.text_right(x + 150, ry, "—" if alt is None else "%dft" % alt, mono, TEXT)
+            c.text_right(right, ry, far(km), mono, GOLD if km is not None else FAINT)
+            ry += step
+
     # --- render dispatch ---------------------------------------------------
 
     def canvas(self):
@@ -1132,6 +1180,9 @@ class LandscapeUI:
         elif isinstance(screen, FoxMap):
             self.fox_map(c, app, screen)
             self.last_path = "fox_map"
+        elif isinstance(screen, AircraftRoute):
+            self.route(c, app, screen)
+            self.last_path = "route"
         elif hasattr(screen, "square"):
             screen.square(self, c, app)     # reuse the screen's widget-pure body, unmodified
             self.last_path = "square"
