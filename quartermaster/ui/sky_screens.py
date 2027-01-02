@@ -339,6 +339,24 @@ class AircraftList(Screen, ListMixin):
             return super().handle(key, app)
         return True
 
+    def touch(self, gesture, app):
+        """Whisplay: tap a row to open that aircraft. Sets index AND chosen before opening,
+        because rows() re-syncs index to chosen on every read — a bare index tap (the generic
+        path) would snap back to the previously chosen row."""
+        ui = getattr(app, "landscape", None)
+        if ui is None or gesture.kind != "tap":
+            return False
+        i = ui.row_at(gesture.x, gesture.y)
+        if i is None:
+            return False
+        rows = self.rows(app)
+        if not 0 <= i < len(rows):
+            return False
+        self.index = i
+        self.chosen = rows[i][0].hex
+        app.push(AircraftDetail(self.viewer, rows[i][0].hex))
+        return True
+
     def closed(self, app):
         app.sky_close()
 
@@ -381,6 +399,22 @@ class AircraftRoute(Screen):
 
     def hints(self, app):
         return [("F/X", ui_message("Points")), ("Esc", ui_message("Back"))]
+
+    def touch(self, gesture, app):
+        """Whisplay: the positions list scrolls by dragging it — the 'F/X Points' keys have no
+        single-tap touch equivalent. A vertical drag advances self.top (pixel-accumulated, like
+        the shared list scroll); taps fall through to the footer (Esc)."""
+        ui = getattr(app, "landscape", None)
+        geom = getattr(ui, "_route_scroll", None)
+        if ui is None or geom is None or gesture.kind != "drag":
+            return False
+        step, count, visible = geom
+        ui._route_accum = getattr(ui, "_route_accum", 0.0) - gesture.dy   # finger up (dy<0) -> older
+        moved = int(ui._route_accum / step)
+        if moved:
+            ui._route_accum -= moved * step
+            self.top = max(0, min(self.top + moved, max(0, count - visible)))
+        return True
 
     def recent(self, here):
         """The positions heard, newest first, as (age in seconds, altitude, km from the user or None)."""

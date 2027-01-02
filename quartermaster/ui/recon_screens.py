@@ -324,6 +324,22 @@ class Recon(Screen, ListMixin):
         self.chosen = None
         self.devices = app.recon.device_list(self.show_all, self.SORTS[self.sort])
 
+    def touch(self, gesture, app):
+        """Whisplay: tap a device row to open its detail. Sets index AND chosen before opening,
+        because keep() re-syncs index to chosen on every live draw (same as AircraftList)."""
+        ui = getattr(app, "landscape", None)
+        if ui is None or gesture.kind != "tap" or not app.recon_running:
+            return False
+        i = ui.row_at(gesture.x, gesture.y)
+        devices = self.devices
+        if i is None or not 0 <= i < len(devices):
+            return False
+        self.index = i
+        device = devices[i]
+        self.chosen = (device["transport"], device["address"])
+        app.push(ReconDetail(device["transport"], device["address"]))
+        return True
+
 
 class ReconDetail(Details):
     def __init__(self, transport, address):
@@ -1011,6 +1027,21 @@ class DriveAlerts(Screen, ListMixin):
         if key == "Q" and toggle_quiet(app):
             return True
         return super().handle(key, app)
+
+    def touch(self, gesture, app):
+        """Whisplay: tap an alert row to open its detail. Sets index AND chosen before opening,
+        because keep() re-syncs index to chosen (by identity) as new alerts arrive above it."""
+        ui = getattr(app, "landscape", None)
+        if ui is None or gesture.kind != "tap":
+            return False
+        alerts = self.alerts(app)
+        i = ui.row_at(gesture.x, gesture.y)
+        if i is None or not 0 <= i < len(alerts):
+            return False
+        self.index = i
+        self.chosen = alerts[i]
+        app.push(DriveAlertDetail(alerts[i]))
+        return True
 
 
 class DriveAlertDetail(Details):
