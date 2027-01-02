@@ -12,7 +12,7 @@ from PIL import Image
 
 from quartermaster.system.language import message as ui_message
 from quartermaster.ui import icons, screens
-from quartermaster.ui.gfx import (AMBER, CYAN, FAINT, GOLD, GOLD_INK, LINE, MUTED, RED, SURFACE, SURFACE_2, TEXT, Canvas, font,
+from quartermaster.ui.gfx import (AMBER, CYAN, FAINT, GOLD, GOLD_INK, GREEN, LINE, MUTED, RED, SURFACE, SURFACE_2, TEXT, Canvas, font,
                                   H as PANEL_LOGICAL_H, W as PANEL_LOGICAL_W)
 from quartermaster.ui.keys import Key
 from quartermaster.ui.screens.base import WHITE
@@ -352,6 +352,30 @@ class LandscapeUI:
             elif "waiting" in marks:
                 c.text((x, y), ui_message("waiting"), self.small, AMBER)
 
+    def keys(self, c, app, screen):
+        """The phone-setup row + each upload key (masked), with a two-line band about the selected row."""
+        from quartermaster.online import accounts
+        from quartermaster.ui.screens.uploads import FIELD_SERVICE, test_line
+        saved = app.accounts()
+        entries = [(ui_message("Set up from a phone or PC"), ui_message("Easiest \u203a"), GOLD)]
+        for field, label, _ in accounts.FIELDS:
+            value = saved.get(field, "")
+            entries.append((label, accounts.masked(value) if value else ui_message("Not set"),
+                            GREEN if value else FAINT))
+        band = 2 * (self.small.size + 4) + 6
+        self.rows(c, entries, screen.index, bottom=self.bottom - band)
+        y = self.bottom - band + 4
+        if screen.index == 0:
+            c.text((self.edge, y), ui_message("Scan a QR code, then paste all your keys in a web page."),
+                   self.small, MUTED, width=self.size - 2 * self.edge)
+        else:
+            field, _, where = accounts.FIELDS[screen.index - 1]
+            c.text((self.edge, y), ui_message("Find it at ") + where, self.small, MUTED,
+                   width=self.size - 2 * self.edge)
+            line = test_line(app, FIELD_SERVICE[field])
+            text, color = line or (ui_message("Choose Test to check the key works."), FAINT)
+            c.text((self.edge, y + self.small.size + 4), text, self.small, color, width=self.size - 2 * self.edge)
+
     # --- render dispatch ---------------------------------------------------
 
     def canvas(self):
@@ -458,6 +482,9 @@ class LandscapeUI:
         elif isinstance(screen, screens.Logs):
             self.logs(c, app, screen)
             self.last_path = "logs"
+        elif isinstance(screen, screens.Keys):
+            self.keys(c, app, screen)
+            self.last_path = "keys"
         elif hasattr(screen, "square"):
             screen.square(self, c, app)     # reuse the screen's widget-pure body, unmodified
             self.last_path = "square"

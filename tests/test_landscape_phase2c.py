@@ -9,12 +9,17 @@ screen's landscape path reads.
 
 from quartermaster.ui import screens
 from quartermaster.ui.landscape import LandscapeUI
+from quartermaster.ui.screens.dialogs import TextInput
 from quartermaster.ui.screens.logs import Logs, LogDetail
+from quartermaster.ui.screens.uploads import Keys, PhoneSetup
 from quartermaster.ui.whisplay import Gesture
 
 
 class _HW:
     battery = None
+
+    def addresses(self):
+        return []
 
 
 class _Uploader:
@@ -94,3 +99,33 @@ def test_logs_empty_shows_empty_state_not_crash():
     app, ui = build_logs([])
     ui.render(app)
     assert ui.last_path == "logs"
+
+
+# --------------------------------------------------------------------------- #
+# Task A2: Keys
+# --------------------------------------------------------------------------- #
+
+def build_keys(accounts=None):
+    return FakeApp(Keys(), accounts=accounts or {}), LandscapeUI()
+
+
+def test_keys_renders_native_list_path():
+    app, ui = build_keys()
+    ui.render(app)
+    assert ui.last_path == "keys"
+
+
+def test_keys_tap_phone_row_opens_phone_setup():
+    app, ui = build_keys()
+    ui.render(app)
+    tap_row(ui, app, 0)
+    assert app.screen.index == 0
+    assert len(app.pushed) == 1 and isinstance(app.pushed[0], PhoneSetup)
+
+
+def test_keys_tap_field_row_opens_text_input():
+    app, ui = build_keys()
+    ui.render(app)
+    tap_row(ui, app, 1)
+    assert app.screen.index == 1
+    assert len(app.pushed) == 1 and isinstance(app.pushed[0], TextInput)
