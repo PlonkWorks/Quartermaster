@@ -603,6 +603,67 @@ class LandscapeUI:
             status, color = ui_message("Waiting for your phone\u2026"), MUTED
         self.paragraph(c, status, y, color=color, face=self.small)
 
+    def updates(self, c, app, screen):
+        """The installed version and what an update check found. Read-only; OK checks or
+        installs, R rechecks (footer verbs). Faithful to updates.png; reuses Updates' copy."""
+        from quartermaster import __version__
+        state, text = app.update_state()[0], screen.words(app)
+        c.text((self.edge, self.top + 4), "Quartermaster %s" % __version__, self.bold, GOLD)
+        if state in ("busy", "") and app._update_notice is None:
+            text, color = "Checking\u2026", MUTED
+        else:
+            color = screen.COLORS.get(state, AMBER)
+        y = self.top + 4 + self.bold.size + 10
+        self.paragraph(c, text, y, color=color, face=self.body, end=y + 4 * (self.body.size + 4))
+        note = ("Install asks first, then closes and reopens the app. Settings and logs stay."
+                if app.update_offer else "Updates install only after confirmation.")
+        self.paragraph(c, note, self.bottom - 2 * (self.small.size + 4), color=FAINT, face=self.small)
+
+    def about(self, c, app, screen):
+        """Name, version and credits, with the GPL / sponsor card. Read-only; T opens Tips.
+        Faithful to about.png; reuses About's copy and assets."""
+        from quartermaster import __version__
+        from quartermaster.ui.screens.about import REPO, THANKS
+        from quartermaster.ui.gfx import image
+        c.paste(c.art("quartermaster-logo-dark.png", (200, 140)), (self.edge, self.top + 6))
+        x = self.edge + 216
+        c.text((x, self.top + 6), "Quartermaster", font("display", 30), GOLD)
+        c.text((x, self.top + 48), "Version %s" % __version__, self.body, TEXT)
+        c.text((x, self.top + 48 + self.body.size + 6),
+               "for the Raspberry Pi" if app.square else "for the CardputerZero", self.small, MUTED)
+        c.text((x, self.top + 48 + 2 * (self.body.size + 6)), REPO, self.small, FAINT)
+        self.paragraph(c, THANKS, self.top + 48 + 3 * (self.body.size + 6), color=MUTED, face=self.small,
+                       end=self.bottom - 64)
+        y = self.bottom - 58
+        c.rect((self.edge, y, self.size - self.edge, y + 52), fill=WHITE, radius=8)
+        c.paste(image("bwm-logo.png", (44, 44)), (self.edge + 12, y + 4))
+        c.paste(image("vts-logo.png", (44, 44)), (self.size - self.edge - 56, y + 4))
+        c.text_center(self.size // 2, y + 8, "Valleytech Solutions", self.bold, (0, 0, 0))
+        c.text_center(self.size // 2, y + 30, "GPL-3.0 open source", self.small, (90, 90, 90))
+
+    def systemclock(self, c, app, screen):
+        """Device vs GPS time and NTP/sync state, with one line of guidance. Read-only; OK
+        enables NTP, R rechecks (footer verbs). Faithful to system-clock.png; reuses its copy."""
+        import time as _time
+        from quartermaster.system.clock_health import fresh_gps_epoch, gps_discrepancy
+        from quartermaster.ui.screens.system_clock import guidance, health, offset_words, recording, utc
+        state = app.clock_health.status()
+        fix, now = app.gps.snapshot(), _time.time()
+        gps, difference = fresh_gps_epoch(fix), gps_discrepancy(fix, now)
+        title, color = health(state, difference)
+        c.text((self.edge, self.top + 2), title, self.bold, color)
+        if difference is not None:
+            c.text_right(self.size - self.edge, self.top + 6, offset_words(difference), self.small, AMBER)
+        rows = (("Device UTC", utc(now)), ("GPS UTC", utc(gps)),
+                ("Network time (NTP)", {True: ui_message("On"), False: ui_message("Off")}.get(state.ntp, "Unknown")),
+                ("Synchronized", {True: ui_message("Yes"), False: ui_message("No")}.get(state.synced, "Unknown")))
+        y = self.top + 2 + self.bold.size + 14
+        for label, value in rows:
+            c.text((self.edge, y), label, self.small, MUTED)
+            c.text_right(self.size - self.edge, y, value, self.body, TEXT)
+            y += self.body.size + 10
+        self.paragraph(c, guidance(state, difference, recording(app)), y + 8, color=TEXT, face=self.small)
+
     # --- render dispatch ---------------------------------------------------
 
     def canvas(self):
@@ -736,6 +797,15 @@ class LandscapeUI:
         elif isinstance(screen, screens.PhoneSetup):
             self.phonesetup(c, app, screen)
             self.last_path = "phonesetup"
+        elif isinstance(screen, screens.Updates):
+            self.updates(c, app, screen)
+            self.last_path = "updates"
+        elif isinstance(screen, screens.About):
+            self.about(c, app, screen)
+            self.last_path = "about"
+        elif isinstance(screen, SystemClock):
+            self.systemclock(c, app, screen)
+            self.last_path = "systemclock"
         elif hasattr(screen, "square"):
             screen.square(self, c, app)     # reuse the screen's widget-pure body, unmodified
             self.last_path = "square"

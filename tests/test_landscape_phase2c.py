@@ -576,3 +576,41 @@ def test_phonesetup_on_network_renders_qr_and_pin():
     assert app.screen.server is not None
     # The QR link was computed for the running server (PIN embedded).
     assert app.screen.code[0] == "http://192.168.1.5:8080/#135790"
+
+
+# --------------------------------------------------------------------------- #
+# Task B2: Updates / About / SystemClock (read-only info cards, real App)
+# --------------------------------------------------------------------------- #
+
+def _push_render(tmp_path, screen):
+    from tests.test_ui import make_app
+    app = make_app(tmp_path)
+    app.push(screen)
+    ui = LandscapeUI()
+    app.landscape = ui
+    ui.render(app)
+    return app, ui
+
+
+def test_updates_renders_native_card_path(tmp_path):
+    from quartermaster.ui.screens.about import Updates
+    app, ui = _push_render(tmp_path, Updates())
+    assert ui.last_path == "updates"
+
+
+def test_about_renders_native_card_path(tmp_path):
+    from quartermaster.ui.screens.about import About
+    app, ui = _push_render(tmp_path, About())
+    assert ui.last_path == "about"
+
+
+def test_systemclock_renders_native_card_path(tmp_path):
+    from quartermaster.ui.screens.system_clock import SystemClock
+    app, ui = _push_render(tmp_path, SystemClock())
+    assert ui.last_path == "systemclock"
+
+
+def test_b2_cards_draw_no_tappable_rows(tmp_path):
+    from quartermaster.ui.screens.about import About
+    app, ui = _push_render(tmp_path, About())
+    assert ui.row_at(ui.size // 2, (ui.top + ui.bottom) // 2) is None
