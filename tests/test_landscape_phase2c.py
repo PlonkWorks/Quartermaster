@@ -12,6 +12,7 @@ from quartermaster.ui.landscape import LandscapeUI
 from quartermaster.ui.screens.dialogs import TextInput
 from quartermaster.ui.screens.logs import Logs, LogDetail
 from quartermaster.ui.screens.uploads import Keys, PhoneSetup
+from quartermaster.ui.screens.wardrive import Summary
 from quartermaster.ui.sky_screens import AircraftDetail, AircraftList, Captures
 from quartermaster.ui.whisplay import Gesture
 
@@ -46,6 +47,7 @@ class FakeApp:
         self.uploader = _Uploader(kw.get("marks"))
         self._accounts = kw.get("accounts", {})
         self._sky_viewer = kw.get("sky_viewer")
+        self._upload_status = kw.get("upload_status")
 
     def log_files(self):
         return self._log_files
@@ -54,7 +56,7 @@ class FakeApp:
         return self._accounts
 
     def upload_status(self):
-        return {"next_try": 0, "current": None, "auto": True}
+        return self._upload_status or {"next_try": 0, "current": None, "auto": True, "services": {}}
 
     def push(self, screen):
         self.pushed.append(screen)
@@ -242,3 +244,33 @@ def test_aircraft_tap_row_opens_that_aircraft():
     assert len(app.pushed) == 1
     assert isinstance(app.pushed[0], AircraftDetail)
     assert app.pushed[0].code == "def456"
+
+
+# --------------------------------------------------------------------------- #
+# Task A5: Summary (wardrive end card — read-only k/v)
+# --------------------------------------------------------------------------- #
+
+def build_summary(**over):
+    status = {"log": "", "failed": "", "wifi": 3, "ble": 5, "bands": {"2.4": 2, "5": 1, "6": 0},
+              "rows": 10, "local_rows": 0, "elapsed": 120, "files": 1}
+    status.update(over)
+    return FakeApp(Summary(status)), LandscapeUI()
+
+
+def test_summary_renders_native_card_path():
+    app, ui = build_summary()
+    ui.render(app)
+    assert ui.last_path == "summary"
+
+
+def test_summary_failed_drive_shows_card_not_crash():
+    app, ui = build_summary(failed="No GPS device found")
+    ui.render(app)
+    assert ui.last_path == "summary"
+
+
+def test_summary_draws_no_tappable_rows():
+    app, ui = build_summary()
+    ui.render(app)
+    # A read-only card records no list geometry, so a body tap hits nothing.
+    assert ui.row_at(ui.size // 2, (ui.top + ui.bottom) // 2) is None

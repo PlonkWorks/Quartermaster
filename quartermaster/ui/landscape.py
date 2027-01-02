@@ -418,6 +418,29 @@ class LandscapeUI:
         c.text_right(self.size - self.edge, y + self.small.size + 4, ago(screen.viewer.mono() - seen.last),
                      self.small, MUTED)
 
+    def summary(self, c, app, screen):
+        """Wardrive end card: the counts and where it saved (k/v rows), then one line on where
+        the log goes next. Read-only — it draws no list, so BACK and the footer verbs (W new
+        drive, L logs, U upload) are the only taps; a body tap hits nothing."""
+        s = screen.s
+        rows = screen.rows()
+        saved_label = ui_message("Saved as")
+        step = min(self.row, max(self.small.size + 8, (self.bottom - self.top - 44) // max(1, len(rows))))
+        inset = (step - self.small.size) // 2
+        y = self.top + 4
+        if s["failed"]:
+            y = self.paragraph(c, s["failed"], y, color=RED, face=self.small) + 2
+        for label, value in rows:
+            c.text((self.edge, y + inset), label, self.small, MUTED)
+            color = TEXT if label != saved_label or screen.saved else AMBER
+            c.text_right(self.size - self.edge, y + inset, str(value), self.small, color)
+            c.line((self.edge, y + step - 1, self.size - self.edge, y + step - 1), fill=LINE)
+            y += step
+        if s["failed"]:
+            return
+        text, color = screen.sentence(app)
+        self.paragraph(c, text, y + 6, color=color, face=self.small)
+
     # --- render dispatch ---------------------------------------------------
 
     def canvas(self):
@@ -533,6 +556,9 @@ class LandscapeUI:
         elif isinstance(screen, AircraftList):
             self.aircraft(c, app, screen)
             self.last_path = "aircraft"
+        elif isinstance(screen, screens.Summary):
+            self.summary(c, app, screen)
+            self.last_path = "summary"
         elif hasattr(screen, "square"):
             screen.square(self, c, app)     # reuse the screen's widget-pure body, unmodified
             self.last_path = "square"
