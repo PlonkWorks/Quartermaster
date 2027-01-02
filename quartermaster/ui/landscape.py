@@ -10,10 +10,11 @@ native 640x480, reusing the same widget vocabulary (``rows``/``listing``/``parag
 
 from PIL import Image
 
-from quartermaster.system.language import message as ui_message
+from quartermaster.system.language import join_messages, message as ui_message
 from quartermaster.ui import icons, screens
-from quartermaster.ui.gfx import (AMBER, CYAN, FAINT, GOLD, GOLD_INK, GREEN, LINE, MUTED, RED, SURFACE, SURFACE_2, TEXT, ago, Canvas, font,
+from quartermaster.ui.gfx import (AMBER, CYAN, FAINT, GOLD, GOLD_INK, GREEN, LINE, MUTED, RED, SURFACE, SURFACE_2, TEXT, ago, Canvas, clock, font,
                                   H as PANEL_LOGICAL_H, W as PANEL_LOGICAL_W)
+from quartermaster.ui.wifi_text import network_title, radio_details
 from quartermaster.ui.keys import Key
 from quartermaster.ui.screens.base import WHITE
 # Core bespoke screens that the `screens` package does not re-export (top-level ui modules):
@@ -39,6 +40,7 @@ class LandscapeUI:
         self.screen = None
         self.top_row = 0            # scroll offset, in whole entries
         self._footer_buttons = []   # (key, rect) of each drawn footer button
+        self.last_banner_box = None  # (x0,y0,x1,y1) of the alert/toast notice last drawn, or None
         self._row_total = 0         # entries the last rows() draw was given (for scroll clamp)
         self._row_start = self.top  # y of the first drawn row, recorded by rows()
         self._rows_drawn = self.visible_count()  # rows the last draw painted (hit-test bound)
@@ -664,6 +666,122 @@ class LandscapeUI:
             y += self.body.size + 10
         self.paragraph(c, guidance(state, difference, recording(app)), y + 8, color=TEXT, face=self.small)
 
+    def _notice(self, app, banners):
+        """The notice the square UI shows and the landscape UI used to drop: a recon/drive alert
+        banner, or an active toast, as (message, color, at_top). ('', _, False) when nothing is
+        showing. Mirrors SquareUI.notice_text (banners are tokens — 'drive'/'recon' — not text)."""
+        import time as _time
+        from quartermaster.alerts import recon as recon_alerts
+        from quartermaster.ui import recon_screens
+        from quartermaster.ui.recon_text import category_label
+        message, color = "", AMBER
+        at_top = app.cfg.get("alert_place") == "top" if hasattr(app, "cfg") else False
+        if "drive" in banners:
+            view = recon_screens.drive_alert(app)
+            if view:
+                alert = view["alert"]
+                message = category_label(alert.get("category"), alert.get("label") or ui_message("Drive alert"))
+                color = RED if alert.get("urgent") else AMBER
+        elif "recon" in banners:
+            alert = recon_screens.fresh_alert(app)
+            if alert:
+                message = category_label(alert.get("category"), alert["label"])
+                color = RED if alert.get("follow") or alert.get("confidence", 0) >= recon_alerts.STRONG else AMBER
+        toast = getattr(app, "toast_text", "")
+        if toast and _time.monotonic() < getattr(app, "toast_until", 0.0):
+            message, color, at_top = toast, getattr(app, "toast_color", AMBER), False
+        return message, color, at_top
+
+    def _notice_box(self, c, message, color, y):
+        """Draw a bordered notice box at y, record its rect in last_banner_box, return its height."""
+        lines = c.wrap(message.replace("\n", "  "), self.size - 2 * self.edge - 12, self.small)[:3]
+        h = len(lines) * (self.small.size + 6) + 8
+        box = (self.edge, y, self.size - self.edge, y + h)
+        c.rect(box, fill=SURFACE, outline=color, radius=6)
+        ty = y + 4
+        for line in lines:
+            c.text((self.edge + 6, ty), line, self.small, color)
+            ty += self.small.size + 6
+        self.last_banner_box = box
+        return h
+
+    def wardrive(self, c, app, screen, banners=()):
+        """Native 640x480 live wardrive, faithful to SquareUI's handheld body (square.py:533-611):
+        the elapsed clock + GPS-fix state, the Wi-Fi / Bluetooth / Rows counter cards, then the
+        recent-device tail; plus the waiting-for-fix and warning/extras branches. D2: an alert or
+        toast banner reserves its strip first (so the counters never move under it, mirroring
+        hat_wardrive's reserve logic), and Stop is the footer 'OK' button the chrome already draws
+        (FOOTER_KEYS maps it to ENTER -> Wardrive.handle -> ask_stop_wardrive)."""
+        drive = app.drive
+        if drive is None:
+            return
+        s = drive.status()
+        screen.notices(app, s)
+        y, bottom = self.top + 4, self.bottom
+        message, color, at_top = self._notice(app, banners)
+        if message:
+            if at_top:
+                y += self._notice_box(c, message, color, y) + 4
+            else:
+                # Draw the box last (its height is known now); reserve the space first.
+                lines = min(3, len(c.wrap(message.replace("\n", "  "), self.size - 2 * self.edge - 12, self.small)))
+                bottom -= lines * (self.small.size + 6) + 8 + 4
+                self._notice_box(c, message, color, bottom + 4)
+        if s["waiting_for_fix"]:
+            y = self.paragraph(c, ui_message("Waiting for GPS fix"), y, AMBER, end=bottom, face=self.bold)
+            self.paragraph(c, join_messages(" ", screens.gps_wait(app, s)), y + 4, MUTED, end=bottom, face=self.small)
+            return
+        lora_only = getattr(screen, "lora_only", False) or s.get("lora_only")
+        if lora_only:
+            counts = [(ui_message("Mesh nodes"), s.get("mesh") or 0, GREEN),
+                      (ui_message("Packets heard"), (s.get("lora") or {}).get("packets", 0), CYAN)]
+        else:
+            counts = [("Wi-Fi", s["wifi"], GOLD), (ui_message("Bluetooth"), s["ble"], CYAN),
+                      (ui_message("Rows"), s["rows"], GREEN)]
+        extras = []
+        if s.get("aircraft") is not None:
+            extras.append(ui_message("Aircraft %d") % s["aircraft"])
+        nodes = sum(1 for adapter in s["adapters"] if adapter.get("method") == "node")
+        if nodes:
+            extras.append(screens.plural(nodes, "node"))
+        warning = screen.warning(app, s)
+        c.text((self.edge, y), clock(s["elapsed"]), self.bold, GOLD)
+        fix = s["gps"].get("valid")
+        c.text_right(self.size - self.edge, y, ui_message("GPS fix") if fix else ui_message("No fix"),
+                     self.body, GREEN if fix else AMBER)
+        y += self.bold.size + 10
+        card_h = 46
+        for label, value, tint in counts:
+            c.rect((self.edge, y, self.size - self.edge, y + card_h), fill=SURFACE, radius=6)
+            c.rect((self.edge, y + 4, self.edge + 3, y + card_h - 4), fill=tint)
+            mid = y + card_h // 2
+            c.put((self.edge + 14, mid), label, self.body, TEXT, "lm")
+            c.put((self.size - self.edge - 12, mid), format(value, ","), font("bold", 30), tint, "rm")
+            y += card_h + 4
+        if warning and y + self.small.size < bottom:
+            y = self.paragraph(c, warning[0], y, warning[1], end=bottom, face=self.small) + 4
+        elif extras and y + self.small.size < bottom:
+            y = self.paragraph(c, join_messages(" · ", extras), y, GOLD, end=bottom, face=self.small) + 4
+        step = self.small.size + 6
+        limit = max(0, (bottom - y) // step)
+        for device in (drive.tracker.recent(limit, screen.KINDS[screen.filter]) if limit else ()):
+            if y + step > bottom:
+                break
+            wifi = device.kind == "WIFI"
+            title = network_title(device.name, getattr(device, "previous_name", ""), device.mac) if wifi \
+                else (device.name or device.mac)
+            c.text((self.edge, y), title, self.small, MUTED if wifi and not device.name else TEXT,
+                   width=self.size - 2 * self.edge)
+            y += step
+
+    def notice_strip(self, c, app, banners):
+        """Restore the recon/drive alert banner and the active toast the landscape UI dropped
+        (D2), as a top overlay. The wardrive screen draws its own (reserving space), so this is
+        skipped there by render()."""
+        message, color, at_top = self._notice(app, banners)
+        if message:
+            self._notice_box(c, message, color, self.top + 2)
+
     # --- render dispatch ---------------------------------------------------
 
     def canvas(self):
@@ -750,6 +868,7 @@ class LandscapeUI:
         screen = app.screen
         self.sync(screen)
         self._forget_rows()         # this frame's rows() calls re-record what is drawn
+        self.last_banner_box = None  # re-recorded below if a banner/toast is shown this frame
         c = self.canvas()
         self.heading(c, app, screen)
         if isinstance(screen, screens.Home):
@@ -806,12 +925,17 @@ class LandscapeUI:
         elif isinstance(screen, SystemClock):
             self.systemclock(c, app, screen)
             self.last_path = "systemclock"
+        elif isinstance(screen, screens.Wardrive):
+            self.wardrive(c, app, screen, banners)
+            self.last_path = "wardrive"
         elif hasattr(screen, "square"):
             screen.square(self, c, app)     # reuse the screen's widget-pure body, unmodified
             self.last_path = "square"
         else:
             self.interim(c, app, screen)
             self.last_path = "interim"
+        if self.last_path != "wardrive":        # the wardrive body draws its own reserved banner
+            self.notice_strip(c, app, banners)
         self.footer(c, app, screen)
         return c.image
 

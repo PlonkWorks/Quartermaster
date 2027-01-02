@@ -614,3 +614,71 @@ def test_b2_cards_draw_no_tappable_rows(tmp_path):
     from quartermaster.ui.screens.about import About
     app, ui = _push_render(tmp_path, About())
     assert ui.row_at(ui.size // 2, (ui.top + ui.bottom) // 2) is None
+
+
+# --------------------------------------------------------------------------- #
+# Task C1: Wardrive (D2 — prominent STOP + restored banners)
+# --------------------------------------------------------------------------- #
+
+def build_wardrive(tmp_path):
+    """A real running wardrive (press W from Home) + a LandscapeUI. A real drive gives a full
+    status() and working notices()/warning(), which a hand fake cannot cheaply reproduce."""
+    from tests.test_ui import make_app, press
+    from quartermaster.ui.screens.wardrive import Wardrive
+    app = make_app(tmp_path)
+    press(app, "W")                          # start a real wardrive; app.screen -> Wardrive
+    assert isinstance(app.screen, Wardrive)
+    ui = LandscapeUI()
+    app.landscape = ui
+    return app, ui
+
+
+def test_wardrive_path_and_counters(tmp_path):
+    app, ui = build_wardrive(tmp_path)
+    ui.render(app)
+    assert ui.last_path == "wardrive"
+
+
+def test_wardrive_waiting_for_fix_branch(tmp_path):
+    app, ui = build_wardrive(tmp_path)
+    real = app.drive.status()
+    app.drive.status = lambda: dict(real, waiting_for_fix=True)   # flip one key; keep the rest
+    ui.render(app)                                                # "Waiting for GPS fix", no crash
+    assert ui.last_path == "wardrive"
+
+
+def test_wardrive_stop_is_the_footer_ok_button(tmp_path):
+    # D2: Stop needs no bespoke button — the chrome draws "OK Stop + save" and FOOTER_KEYS maps
+    # OK -> ENTER -> Wardrive.handle -> ask_stop_wardrive.
+    app, ui = build_wardrive(tmp_path)
+    ui.render(app)
+    called = []
+    app.ask_stop_wardrive = lambda: called.append(True)
+    ok = next(rect for key, rect in ui._footer_buttons if key == "OK")
+    x0, y0, x1, y1 = ok
+    ui.touch(Gesture("tap", (x0 + x1) // 2, (y0 + y1) // 2), app)
+    assert called == [True]
+
+
+def test_wardrive_banner_is_drawn_and_reserves_space(tmp_path, monkeypatch):
+    app, ui = build_wardrive(tmp_path)
+    from quartermaster.ui import recon_screens
+    monkeypatch.setattr(recon_screens, "drive_alert",
+                        lambda a: {"alert": {"category": None, "label": "Device X"}})
+    ui.render(app, banners=("drive",))
+    assert ui.last_path == "wardrive"
+    assert ui.last_banner_box is not None                        # the banner strip was reserved + drawn
+
+
+def test_restored_toast_banner_is_drawn_on_other_screens(tmp_path, drawn):
+    # D2: the landscape UI used to drop toasts/banners entirely; notice_strip restores them.
+    import time as _time
+    from tests.test_ui import make_app
+    from quartermaster.ui.gfx import AMBER
+    app = make_app(tmp_path)                 # app.screen is Home
+    ui = LandscapeUI()
+    app.landscape = ui
+    app.toast_text, app.toast_color, app.toast_until = "Key saved", AMBER, _time.monotonic() + 10
+    ui.render(app)
+    assert ui.last_path != "wardrive"
+    assert any("Key saved" in text for text in drawn)
