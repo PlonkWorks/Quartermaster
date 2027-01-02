@@ -7,8 +7,10 @@ row/footer/back path (Hardware adds its own touch()). These tests use the real s
 screen's landscape path reads.
 """
 
+from quartermaster.alerts import recon as recon_mod
 from quartermaster.ui import screens
 from quartermaster.ui.landscape import LandscapeUI
+from quartermaster.ui.recon_screens import Recon, ReconDetail
 from quartermaster.ui.screens.dialogs import TextInput
 from quartermaster.ui.screens.logs import Logs, LogDetail
 from quartermaster.ui.screens.uploads import Keys, PhoneSetup
@@ -19,9 +21,51 @@ from quartermaster.ui.whisplay import Gesture
 
 class _HW:
     battery = None
+    adapters = []
 
     def addresses(self):
         return []
+
+
+class _Gps:
+    def snapshot(self):
+        return {"valid": True, "satellites": 7}
+
+
+class _Cfg:
+    def __init__(self, data=None):
+        self._data = data or {}
+
+    def get(self, key, default=None):
+        return self._data.get(key, default)
+
+
+class _Recon:
+    CATEGORIES = recon_mod.CATEGORIES
+
+    def __init__(self, devices=(), summary=None):
+        self.unseen_alerts = 0
+        self.errors = {}
+        self._devices = list(devices)
+        self._summary = summary or {"flagged": 1, "strong": 0, "wifi": 2, "ble": 3}
+
+    def display_min(self):
+        return recon_mod.LOW
+
+    def alert_min(self):
+        return recon_mod.LOW
+
+    def summary(self):
+        return self._summary
+
+    def device_list(self, show_all, sort):
+        return self._devices
+
+    def clock(self):
+        return 0.0
+
+    def elapsed(self):
+        return 0.0
 
 
 class _Uploader:
@@ -48,6 +92,10 @@ class FakeApp:
         self._accounts = kw.get("accounts", {})
         self._sky_viewer = kw.get("sky_viewer")
         self._upload_status = kw.get("upload_status")
+        self.recon = kw.get("recon")
+        self.recon_running = kw.get("recon_running", False)
+        self.cfg = kw.get("cfg") or _Cfg()
+        self.gps = kw.get("gps") or _Gps()
 
     def log_files(self):
         return self._log_files
@@ -77,6 +125,12 @@ class FakeApp:
 def tap_row(ui, app, visible_i):
     x0, y0, x1, y1 = ui.row_rect(visible_i)
     ui.touch(Gesture("tap", (x0 + x1) // 2, (y0 + y1) // 2), app)
+
+
+def tap_listed_row(ui, app, visible_i):
+    """Tap the i-th row where rows() actually drew it (lists that start below a header band)."""
+    y = ui._row_start + visible_i * ui.row + ui.row // 2
+    ui.touch(Gesture("tap", ui.size // 2, y), app)
 
 
 # --------------------------------------------------------------------------- #
@@ -273,4 +327,54 @@ def test_summary_draws_no_tappable_rows():
     app, ui = build_summary()
     ui.render(app)
     # A read-only card records no list geometry, so a body tap hits nothing.
+    assert ui.row_at(ui.size // 2, (ui.top + ui.bottom) // 2) is None
+
+
+# --------------------------------------------------------------------------- #
+# Task A6: Recon (config card before start; device list while running)
+# --------------------------------------------------------------------------- #
+
+def mk_device(address, name, transport="wifi", rssi=-55):
+    return {"transport": transport, "address": address, "name": name, "rssi": rssi, "last_seen": 0.0}
+
+
+def build_recon(*, running=False, devices=()):
+    recon = _Recon(devices=devices)
+    app = FakeApp(Recon(), recon=recon, recon_running=running)
+    ui = LandscapeUI()
+    app.landscape = ui
+    return app, ui
+
+
+def test_recon_ready_card_path():
+    app, ui = build_recon(running=False)
+    ui.render(app)
+    assert ui.last_path == "recon"
+
+
+def test_recon_live_list_path():
+    app, ui = build_recon(running=True, devices=[mk_device("aa:bb", "AP-one"), mk_device("cc:dd", "AP-two")])
+    ui.render(app)
+    assert ui.last_path == "recon"
+
+
+def test_recon_live_no_devices_not_crash():
+    app, ui = build_recon(running=True, devices=[])
+    ui.render(app)
+    assert ui.last_path == "recon"
+
+
+def test_recon_tap_device_opens_detail():
+    devices = [mk_device("aa:bb", "AP-one"), mk_device("cc:dd", "AP-two")]
+    app, ui = build_recon(running=True, devices=devices)
+    ui.render(app)
+    tap_listed_row(ui, app, 1)
+    assert app.screen.index == 1
+    assert app.screen.chosen == ("wifi", "cc:dd")
+    assert len(app.pushed) == 1 and isinstance(app.pushed[0], ReconDetail)
+
+
+def test_recon_ready_card_not_tappable():
+    app, ui = build_recon(running=False)
+    ui.render(app)
     assert ui.row_at(ui.size // 2, (ui.top + ui.bottom) // 2) is None

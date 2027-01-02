@@ -441,6 +441,51 @@ class LandscapeUI:
         text, color = screen.sentence(app)
         self.paragraph(c, text, y + 6, color=color, face=self.small)
 
+    def recon(self, c, app, screen):
+        """Recon: before start, the config card; running, the four counts then the flagged/all
+        device list (tap one for its detail). Faithful to recon.png; Group-A shared rows() (not
+        the screen's handheld layout, whose screen.top scroll + self-drawn geometry don't fit the
+        shared ui.top_row touch model). Recon.touch() sets `chosen` (Recon.keep re-syncs index)."""
+        from quartermaster.ui.recon_screens import device_title, fmt_rssi
+        app.recon.unseen_alerts = 0
+        r = app.recon
+        if not app.recon_running:
+            screen.chosen, screen.devices, screen.listed = None, [], False
+            y = self.top + 4
+            for label, value, color in screen.ready_rows(app, compact=True):
+                c.text((self.edge, y), label, self.small, MUTED)
+                for line in c.wrap(str(value), self.size - 104, self.small):
+                    c.text((96, y), line, self.small, color)
+                    y += self.small.size + 3
+                y += 5
+            self.paragraph(c, ui_message("Press Start to begin recon."), y + 6, color=GOLD, face=self.small)
+            return
+        summary = r.summary()
+        tiles = [(ui_message("FLAGGED"), summary["flagged"], AMBER if summary["flagged"] else TEXT),
+                 (ui_message("STRONG"), summary["strong"], RED if summary["strong"] else TEXT),
+                 ("Wi-Fi", summary["wifi"], GOLD), (ui_message("Bluetooth"), summary["ble"], CYAN)]
+        gap, ty = 6, self.top + 2
+        tw = (self.size - 2 * self.edge - 3 * gap) // 4
+        for i, (label, value, color) in enumerate(tiles):
+            x = self.edge + i * (tw + gap)
+            c.rect((x, ty, x + tw, ty + 52), fill=SURFACE, radius=6)
+            c.text((x + 6, ty + 5), label, self.small, MUTED, width=tw - 12)
+            c.text((x + 6, ty + 24), str(value), self.bold, color if value else TEXT)
+        top = ty + 52 + 8
+        devices = screen.devices = r.device_list(screen.show_all, screen.SORTS[screen.sort])
+        screen.listed = bool(devices)
+        if not devices:
+            msg = ui_message("No devices heard yet") if screen.show_all else ui_message("Nothing flagged nearby")
+            self.paragraph(c, msg, top + 8, face=self.bold)
+            return
+        band = self.row
+        entries = [(device_title(d), fmt_rssi(d.get("rssi")), MUTED) for d in devices]
+        self.rows(c, entries, screen.index, start=top, bottom=self.bottom - band)
+        d = devices[min(screen.index, len(devices) - 1)]
+        y = self.bottom - band + (band - self.small.size) // 2
+        c.text((self.edge, y), "Wi-Fi" if d["transport"] == "wifi" else ui_message("Bluetooth"), self.small, MUTED)
+        c.text_right(self.size - self.edge, y, fmt_rssi(d.get("rssi")), self.small, MUTED)
+
     # --- render dispatch ---------------------------------------------------
 
     def canvas(self):
@@ -559,6 +604,9 @@ class LandscapeUI:
         elif isinstance(screen, screens.Summary):
             self.summary(c, app, screen)
             self.last_path = "summary"
+        elif isinstance(screen, Recon):
+            self.recon(c, app, screen)
+            self.last_path = "recon"
         elif hasattr(screen, "square"):
             screen.square(self, c, app)     # reuse the screen's widget-pure body, unmodified
             self.last_path = "square"
