@@ -782,6 +782,81 @@ class LandscapeUI:
         if message:
             self._notice_box(c, message, color, self.top + 2)
 
+    def fox_meter(self, c, title, rssi, trend, tint, peak, estimate, history, now):
+        """The shared signal meter (the Group-C meter template, faithful to square.py:finder):
+        device title, the big RSSI reading + dBm, a trend word, peak + a rough distance, a level
+        bar, and the last 30 s of signal as a trace when there is room. Takes already-computed
+        values because FoxHunt (app.fox) and the recon Finder (app.recon) derive them from
+        different models; each screen's method does that mapping and calls this to draw."""
+        from quartermaster.ui.gfx import human_distance, rssi_color
+        from quartermaster.ui.screens.base import fmt_rssi
+        y = self.top + 4
+        c.text((self.edge, y), title, self.bold, TEXT, width=self.size - 2 * self.edge)
+        y += self.bold.size + 8
+        big = font("display", 48)
+        color = rssi_color(rssi) if rssi is not None else FAINT
+        reading = fmt_rssi(rssi)
+        c.text((self.edge + 2, y), reading, big, color)
+        c.text((self.edge + 14 + int(c.text_width(reading, big)), y + big.size - 20), "dBm", self.body, MUTED)
+        c.text_right(self.size - self.edge, y + 2, trend, font("display", 28), tint)
+        c.text_right(self.size - self.edge, y + 36, ui_message("peak %s dBm") % fmt_rssi(peak), self.small, MUTED)
+        if estimate is not None:
+            c.text_right(self.size - self.edge, y + 58, ui_message("≈ %s (rough)") % human_distance(estimate),
+                         self.small, FAINT)
+        y += big.size + 14
+        level = 0 if rssi is None else max(0.0, min(1.0, (rssi + 110) / 70))
+        c.progress((self.edge, y, self.size - self.edge, y + 16), level, fg=color if rssi is not None else LINE)
+        y += 24
+        if self.bottom - y >= 30:
+            c.rect((self.edge, y, self.size - self.edge, self.bottom - 4), fill=SURFACE, radius=4)
+            c.text((self.edge + 8, y + 4), ui_message("LAST 30 s"), self.small, FAINT)
+            box = (self.edge, y + self.small.size + 8, self.size - self.edge, self.bottom - 4)
+            self._meter_trace(c, box, history, now, tint)
+
+    @staticmethod
+    def _meter_trace(c, box, history, now, color):
+        """The last 30 s of signal as a line across the box, newest at the right (square.finder.trace)."""
+        x0, y0, x1, y1 = box
+        points = [(t, v) for t, v in history if v is not None and now - t <= 30.0]
+        for (t0, v0), (t1, v1) in zip(points, points[1:]):
+            xa = x0 + 2 + (x1 - x0 - 4) * (1 - (now - t0) / 30.0)
+            xb = x0 + 2 + (x1 - x0 - 4) * (1 - (now - t1) / 30.0)
+            ya = y1 - 2 - (y1 - y0 - 4) * max(0.0, min(1.0, (v0 + 110) / 70))
+            yb = y1 - 2 - (y1 - y0 - 4) * max(0.0, min(1.0, (v1 + 110) / 70))
+            c.line((xa, ya, xb, yb), fill=color, width=2)
+
+    def fox_hunt(self, c, app, screen):
+        """The fox hunt as the shared meter (D: the landscape FoxHunt is the signal meter, not the
+        Cardputer weather/gauge/heat-scale — the plan's maintainer-taste call for touch). Maps
+        app.fox.snapshot() into the meter's value shape; a hunt that has ended (app.fox is None)
+        shows the 'Device lost' empty state."""
+        from quartermaster.modes import foxhunt
+        from quartermaster.ui.gfx import HEAT
+        from quartermaster.ui.recon_screens import device_title
+        hunt = app.fox
+        if hunt is None:
+            self.empty_state(c, ui_message("Device lost"), ui_message("It has not been heard for a while."))
+            return
+        r = hunt.snapshot()
+        state, level = r.get("state"), r.get("level")
+        hot = state in (foxhunt.LIVE, foxhunt.COASTING) and level is not None
+        rssi = r.get("smoothed") if hot else None
+        if hot:
+            slope = r.get("trend", 0)
+            trend, tint = ((ui_message("WARMER"), HEAT[4]) if slope > 0 else
+                           (ui_message("COLDER"), HEAT[1]) if slope < 0 else (ui_message("STEADY"), MUTED))
+        else:
+            words = {foxhunt.STARTING: (ui_message("TUNING IN"), MUTED),
+                     foxhunt.LISTENING: (ui_message("LISTENING"), MUTED),
+                     foxhunt.LOST: (ui_message("SIGNAL LOST"), AMBER)}
+            trend, tint = words.get(state, (ui_message("LISTENING"), MUTED))
+        target = screen.target
+        title = device_title({"transport": target.get("transport"), "name": target.get("name"),
+                              "vendor": target.get("vendor"), "category": target.get("category"),
+                              "label": target.get("label"), "address": target.get("address")})
+        self.fox_meter(c, title, rssi, trend, tint, r.get("peak"), None,
+                       r.get("history", ()), r.get("now", 0.0))
+
     # --- render dispatch ---------------------------------------------------
 
     def canvas(self):
@@ -928,6 +1003,9 @@ class LandscapeUI:
         elif isinstance(screen, screens.Wardrive):
             self.wardrive(c, app, screen, banners)
             self.last_path = "wardrive"
+        elif isinstance(screen, FoxHunt):
+            self.fox_hunt(c, app, screen)
+            self.last_path = "fox_hunt"
         elif hasattr(screen, "square"):
             screen.square(self, c, app)     # reuse the screen's widget-pure body, unmodified
             self.last_path = "square"

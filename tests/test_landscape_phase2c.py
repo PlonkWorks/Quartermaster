@@ -682,3 +682,58 @@ def test_restored_toast_banner_is_drawn_on_other_screens(tmp_path, drawn):
     ui.render(app)
     assert ui.last_path != "wardrive"
     assert any("Key saved" in text for text in drawn)
+
+
+# --------------------------------------------------------------------------- #
+# Task C2: FoxHunt signal meter (the shared fox_meter template)
+# --------------------------------------------------------------------------- #
+
+class _Fox:
+    """A fox-hunt engine just real enough to render: only snapshot() is read by fox_hunt()."""
+    def __init__(self, reading):
+        self._r = reading
+
+
+    def snapshot(self):
+        return self._r
+
+
+def fox_reading(**kw):
+    base = dict(state="live", level=3, smoothed=-55, trend=1, peak=-40,
+                history=[(0.0, -62), (1.0, -58), (2.0, -55)], now=3.0, within=0.5)
+    base.update(kw)
+    return base
+
+
+def build_foxhunt(tmp_path, reading=None):
+    from tests.test_ui import make_app
+    from quartermaster.ui.fox_screen import FoxHunt
+    app = make_app(tmp_path)
+    target = {"transport": "wifi", "address": "aa:bb:cc:dd:ee:ff", "name": "Target AP",
+              "vendor": None, "category": None, "label": None, "channel": 6, "frequency": None}
+    app.fox = _Fox(reading) if reading is not None else None   # None => hunt ended => "Device lost"
+    ui = LandscapeUI()
+    app.landscape = ui
+    app.push(FoxHunt(target))
+    return app, ui
+
+
+def test_foxhunt_path_and_reading(tmp_path):
+    app, ui = build_foxhunt(tmp_path, reading=fox_reading(smoothed=-55))
+    ui.render(app)
+    assert ui.last_path == "fox_hunt"
+
+
+def test_foxhunt_lost_device_branch(tmp_path):
+    app, ui = build_foxhunt(tmp_path, reading=None)   # app.fox is None -> "Device lost" empty_state
+    ui.render(app)
+    assert ui.last_path == "fox_hunt"
+
+
+def test_foxhunt_map_verb_opens_foxmap(tmp_path):
+    from quartermaster.ui.fox_screen import FoxMap
+    app, ui = build_foxhunt(tmp_path, reading=fox_reading())
+    ui.render(app)
+    btn = next(rect for key, rect in ui._footer_buttons if key == "M")
+    ui.touch(Gesture("tap", (btn[0] + btn[2]) // 2, (btn[1] + btn[3]) // 2), app)
+    assert isinstance(app.screen, FoxMap)           # M reached FoxHunt.handle -> opened FoxMap
