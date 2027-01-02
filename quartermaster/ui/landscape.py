@@ -828,37 +828,292 @@ class LandscapeUI:
             yb = y1 - 2 - (y1 - y0 - 4) * max(0.0, min(1.0, (v1 + 110) / 70))
             c.line((xa, ya, xb, yb), fill=color, width=2)
 
+    # Faithful 2x of the Cardputer FoxHunt layout (fox_screen.py) — every coordinate and font is
+    # exactly twice its 320x170 value, so the composite occupies the top 640x308 with the spec's
+    # blessed empty margin above the footer. (Spec §2: faithful-2x is the default for every screen.)
+    _FOX_PANEL = (8, 68, 632, 212)      # 2x PANEL (4,34,316,106)
+    _FOX_GAUGE = (512, 180, 100)        # 2x GAUGE (256,90,50)
+    _FOX_SCALE_Y, _FOX_SCALE_H = 222, 28
+    _FOX_TRACE = (8, 258, 632, 306)     # 2x TRACE (4,129,316,153)
+    _FOX_BOTTOM = 308                   # 2x CONTENT_BOTTOM (154)
+    _FOX_HDR_Y = 42                     # 2x (TOP-1 = 21)
+
     def fox_hunt(self, c, app, screen):
-        """The fox hunt as the shared meter (D: the landscape FoxHunt is the signal meter, not the
-        Cardputer weather/gauge/heat-scale — the plan's maintainer-taste call for touch). Maps
-        app.fox.snapshot() into the meter's value shape; a hunt that has ended (app.fox is None)
-        shows the 'Device lost' empty state."""
+        """The fox hunt as a faithful 2x of the Cardputer composite (spec §2, NOT a signal meter):
+        the device-title header, the heat panel (animated weather behind the big level word, the
+        RSSI + trend, and — in HOLY MOLY! — the close-range bar), the semicircle gauge, the
+        7-segment heat scale, and the last-30 s trace. A hunt that has ended (app.fox is None) shows
+        the 'Device lost' empty state. Display-only; the V/R/M/D verbs are tappable footer buttons
+        through the chrome, so the body needs no hit-test."""
         from quartermaster.modes import foxhunt
-        from quartermaster.ui.gfx import HEAT
-        from quartermaster.ui.recon_screens import device_title
+        from quartermaster.ui.gfx import ALARM_FILL, HEAT
         hunt = app.fox
         if hunt is None:
             self.empty_state(c, ui_message("Device lost"), ui_message("It has not been heard for a while."))
             return
         r = hunt.snapshot()
+        phase = r.get("now", 0.0)
         state, level = r.get("state"), r.get("level")
-        hot = state in (foxhunt.LIVE, foxhunt.COASTING) and level is not None
-        rssi = r.get("smoothed") if hot else None
-        if hot:
-            slope = r.get("trend", 0)
-            trend, tint = ((ui_message("WARMER"), HEAT[4]) if slope > 0 else
-                           (ui_message("COLDER"), HEAT[1]) if slope < 0 else (ui_message("STEADY"), MUTED))
+        hot = level if state in (foxhunt.LIVE, foxhunt.COASTING) and level is not None else None
+        fix = app.gps.snapshot() if getattr(app, "gps", None) else {}
+        here = (fix["latitude"], fix["longitude"]) if fix.get("valid") else None
+        flashing = hot == foxhunt.HOLY and state == foxhunt.LIVE
+        if flashing and int(phase * 4) % 2 == 0:
+            c.rect((0, self.top - 2, self.size, self._FOX_BOTTOM), fill=ALARM_FILL)
+        self._fox_header(c, screen.target)
+        self._fox_panel(c, r, hot, phase, here, screen.target)
+        self._fox_gauge(c, r, hot)
+        self._fox_scale(c, r, hot)
+        self._fox_trace(c, r, hunt)
+        if flashing:
+            edge = HEAT[6] if int(phase * 4) % 2 == 0 else HEAT[5]
+            c.rect((0, self.top - 2, self.size - 1, self._FOX_BOTTOM), outline=edge, width=2)
+
+    def _fox_header(self, c, target):
+        """The device-title row (category pill, W/B, name, channel·band) — 2x of FoxHunt.header."""
+        from quartermaster.ui.recon_screens import category_pill, device_title
+        from quartermaster.radio.wifi import band_of
+        x, y = 12, self._FOX_HDR_Y
+        if target.get("category"):
+            x += category_pill(c, x, y + 2, target["category"]) + 8
+        wifi = target.get("transport") == "wifi"
+        c.text((x, y + 2), "W" if wifi else "B", font("monob", 18), GOLD if wifi else CYAN)
+        x += 20
+        if wifi and target.get("channel"):
+            band = band_of(target.get("frequency"))
+            where = ui_message("ch %s%s") % (target["channel"], "  ·  %s GHz" % band if band else "")
+        elif wifi:
+            where = "Wi-Fi"
         else:
-            words = {foxhunt.STARTING: (ui_message("TUNING IN"), MUTED),
-                     foxhunt.LISTENING: (ui_message("LISTENING"), MUTED),
-                     foxhunt.LOST: (ui_message("SIGNAL LOST"), AMBER)}
-            trend, tint = words.get(state, (ui_message("LISTENING"), MUTED))
-        target = screen.target
-        title = device_title({"transport": target.get("transport"), "name": target.get("name"),
-                              "vendor": target.get("vendor"), "category": target.get("category"),
-                              "label": target.get("label"), "address": target.get("address")})
-        self.fox_meter(c, title, rssi, trend, tint, r.get("peak"), None,
-                       r.get("history", ()), r.get("now", 0.0))
+            where = ui_message("Bluetooth")
+        right = font("mono", 16)
+        c.text_right(self.size - 12, y + 4, where, right, MUTED)
+        room = self.size - 24 - x - int(c.text_width(where, right))
+        c.text((x, y), device_title({"transport": target.get("transport"), "name": target.get("name"),
+                                     "vendor": target.get("vendor"), "category": target.get("category"),
+                                     "label": target.get("label"), "address": target.get("address")}),
+               font("bold", 20), TEXT, width=max(40, room))
+
+    def _fox_panel(self, c, r, hot, phase, here, target):
+        """The heat panel: weather behind the big level word, RSSI + trend, close-range bar in HOLY
+        MOLY!, then the subtitle/peak lines — 2x of FoxHunt.panel."""
+        from quartermaster.modes import foxhunt
+        from quartermaster.ui.screens.base import fmt_rssi
+        x0, y0, x1, y1 = self._FOX_PANEL
+        state = r.get("state")
+        c.rect(self._FOX_PANEL, fill=SURFACE, radius=12)
+        if hot is not None:
+            self._fox_weather(c, hot, phase, state == foxhunt.LIVE)
+        word, color, lines = self._fox_words(r, hot, here, target)
+        size = 48 if c.text_width(word, font("display", 48)) <= 360 else 40
+        shake = (2 if int(phase * 12) % 2 else -2) if hot == foxhunt.HOLY and state == foxhunt.LIVE else 0
+        c.text((x0 + 16 + shake, y0 + 6), word, font("display", size), color)
+        y = y0 + 62
+        rssi = r.get("smoothed") if hot is not None else None
+        if rssi is not None:
+            big = font("monob", 30)
+            c.text((x0 + 16, y - 4), fmt_rssi(rssi), big, TEXT)
+            x = x0 + 24 + c.text_width(fmt_rssi(rssi), big)
+            c.text((x, y + 8), "dBm", font("bold", 18), MUTED)
+            self._fox_trend(c, x + 52, y, r.get("trend", 0))
+        else:
+            y -= 24
+        room = 2 if rssi is not None else 3
+        if hot == foxhunt.HOLY and state == foxhunt.LIVE:
+            self._fox_close_range(c, x0 + 16, y + 40, r.get("within", 0.0))
+            lines, room, y = lines[1:], room - 1, y + 24
+        for i, (line, tint) in enumerate(lines[:room]):
+            c.text((x0 + 16, y + 38 + i * 24), line, font("ui", 18), tint, width=372)
+
+    def _fox_words(self, r, hot, here, target):
+        """The big word, its colour and the lines under it — 2x-independent, from FoxHunt.words."""
+        from quartermaster.modes import foxhunt
+        from quartermaster.ui.gfx import HEAT, bearing, compass, distance_m, human_distance
+        from quartermaster.ui.fox_screen import LEVEL_NAMES, SUBTITLE, hunt_note
+        from quartermaster.ui.screens.base import fmt_rssi
+        state = r.get("state")
+        notes = [(hunt_note(n), FAINT) for n in r.get("notes", ())]
+        if state == foxhunt.STARTING:
+            return ui_message("TUNING IN"), MUTED, [(ui_message("Setting up the radios for this device."), MUTED)] + notes
+        if state == foxhunt.LISTENING:
+            return ui_message("LISTENING"), MUTED, [(ui_message("Waiting to hear it. Hold still a moment."), MUTED)] + notes
+        if state == foxhunt.LOST and r.get("searching"):
+            found = r.get("lookalikes", 0)
+            line = (ui_message("%d lookalikes. Waiting for a clear match.") % found if found > 1 else
+                    ui_message("Listening for it under a new address."))
+            return ui_message("SEARCHING"), AMBER, [(ui_message("It went quiet. It may have a new address."), AMBER),
+                                                    (line, MUTED)] + notes
+        if state == foxhunt.LOST:
+            lines = [(ui_message("Not heard for %d s. Keep moving.") % r.get("age", 0), AMBER)]
+            if target.get("transport") == "ble" and target.get("address_type") in (1, 3):
+                lines.append((ui_message("If it changed address, the hunt looks for it."), MUTED))
+            return ui_message("SIGNAL LOST"), AMBER, lines + notes
+        peak = ui_message("Peak %s dBm") % fmt_rssi(r.get("peak"))
+        spot = r.get("hot_spot")
+        where = spot[:2] if spot else r.get("peak_fix")
+        if where and here:
+            meters = distance_m(here, where)
+            if meters >= 5:
+                peak += ui_message("  ·  hottest %s %s") % (human_distance(meters), compass(bearing(here, where)))
+        if state == foxhunt.COASTING:
+            return LEVEL_NAMES[hot], HEAT[hot], [(ui_message("Last heard %d s ago") % r.get("age", 0), AMBER), (peak, MUTED)]
+        return LEVEL_NAMES[hot], HEAT[hot], [(SUBTITLE[hot], TEXT), (peak, MUTED)]
+
+    def _fox_trend(self, c, x, y, trend):
+        """The warmer/colder/steady arrow + word beside the RSSI — 2x of FoxHunt.trend."""
+        from quartermaster.ui.gfx import HEAT
+        f = font("bold", 18)
+        if trend > 0:
+            c.draw.polygon([(x, y + 22), (x + 16, y + 22), (x + 8, y + 6)], fill=HEAT[4])
+            c.text((x + 22, y + 6), ui_message("WARMER"), f, HEAT[4])
+        elif trend < 0:
+            c.draw.polygon([(x, y + 6), (x + 16, y + 6), (x + 8, y + 22)], fill=HEAT[1])
+            c.text((x + 22, y + 6), ui_message("COLDER"), f, HEAT[1])
+        else:
+            c.rect((x, y + 12, x + 16, y + 16), fill=MUTED)
+            c.text((x + 22, y + 6), ui_message("STEADY"), f, MUTED)
+
+    def _fox_close_range(self, c, x, y, within):
+        """The HOLY MOLY! close-range bar (a few steps away → touching) — 2x of FoxHunt.close_range."""
+        from quartermaster.ui.gfx import HEAT, HEAT_DIM
+        from quartermaster.ui.fox_screen import CLOSE_WORDS
+        width, height = 184, 16
+        c.rect((x, y, x + width, y + height), fill=HEAT_DIM[6], radius=6)
+        filled = round(width * max(0.0, min(1.0, within)))
+        if filled >= 8:
+            c.rect((x, y, x + filled, y + height), fill=HEAT[6], radius=6)
+        for i in range(1, 6):
+            c.line((x + width * i / 6, y + 2, x + width * i / 6, y + height - 2), fill=SURFACE)
+        said = next(word for edge, word in CLOSE_WORDS if within < edge)
+        c.text((x + width + 12, y - 2), said, font("bold", 18), HEAT[6])
+
+    def _fox_weather(self, c, hot, phase, live):
+        """The per-level animation behind the words (snow → sun → haze → flames) — 2x of
+        FoxHunt.weather, reusing fox_screen's geometry-pure snowflake/sun/flame helpers."""
+        import math
+        from quartermaster.modes import foxhunt
+        from quartermaster.ui.gfx import HEAT, HEAT_DIM
+        from quartermaster.ui.fox_screen import flame, snowflake, sun
+        x0, y0, x1, y1 = self._FOX_PANEL
+        if hot <= 1:
+            flakes = ((300, 0.0, 12), (352, 0.45, 10), (256, 0.7, 8), (384, 0.2, 8), (208, 0.9, 10),
+                      (120, 0.3, 8), (48, 0.6, 10)) if hot == 0 else ((328, 0.1, 10), (372, 0.6, 8), (192, 0.35, 8))
+            for i, (x, start, size) in enumerate(flakes):
+                fall = (start + phase * (0.12 if hot == 0 else 0.07)) % 1.0
+                y = y0 + 12 + fall * (y1 - y0 - 24)
+                snowflake(c, x + 6 * math.sin(phase + i), y, size, HEAT_DIM[hot])
+        elif hot <= 3:
+            sun(c, 352, y0 + 30, 10 if hot == 2 else 14, 8 if hot == 2 else 12, HEAT[hot], phase)
+        elif hot == 4:
+            for i, x in enumerate((412, 444, 592, 620)):
+                points = [(x + 6 * math.sin(phase * 5 + v / 6.0 + i), y1 - 8 - v) for v in range(0, 88, 8)]
+                c.line(points, fill=HEAT_DIM[4], width=2)
+        else:
+            flicker = [0.75 + 0.25 * math.sin(phase * 9 + i * 1.7) for i in range(6)]
+            for i, x in enumerate((412, 448, 576, 612)):
+                flame(c, x, y1 - 2, 32 * flicker[i], 12, HEAT[5] if hot == 5 else HEAT[6], HEAT[4])
+            if hot == foxhunt.HOLY:
+                cx, cy = x0 + 152, y0 + 30
+                for i in range(12):
+                    angle = 2 * math.pi * i / 12 + phase
+                    c.line((cx + 68 * math.cos(angle), cy + 18 * math.sin(angle),
+                            cx + 160 * math.cos(angle), cy + 28 * math.sin(angle)), fill=HEAT_DIM[6], width=2)
+            elif live and int(phase * 3) % 2 == 0:
+                c.rect(self._FOX_PANEL, outline=HEAT[5], radius=12)
+
+    def _fox_gauge(self, c, r, hot):
+        """The semicircle heat gauge with needle and % readout — 2x of FoxHunt.gauge."""
+        import math
+        from quartermaster.ui.gfx import HEAT, HEAT_DIM, LINE
+        from quartermaster.ui.fox_screen import LEVEL_NAMES
+        cx, cy, rad = self._FOX_GAUGE
+        box = (cx - rad, cy - rad, cx + rad, cy + rad)
+        count = len(LEVEL_NAMES)
+        span = 180.0 / count
+        for i in range(count):
+            lit = hot is not None and i <= hot
+            c.draw.arc(box, 180 + i * span + 1.5, 180 + (i + 1) * span - 1.5,
+                       fill=HEAT[i] if lit else HEAT_DIM[i], width=18)
+        for i in range(count + 1):
+            angle = math.radians(180 + i * span)
+            c.line((cx + (rad + 4) * math.cos(angle), cy + (rad + 4) * math.sin(angle),
+                    cx + (rad + 10) * math.cos(angle), cy + (rad + 10) * math.sin(angle)), fill=LINE)
+        where = 0.0 if hot is None else (hot + r.get("within", 0.0)) / count
+        angle = math.radians(180 + 180 * max(0.0, min(1.0, where)))
+        tip = (cx + (rad - 26) * math.cos(angle), cy + (rad - 26) * math.sin(angle))
+        color = HEAT[hot] if hot is not None else FAINT
+        c.line((cx, cy, tip[0], tip[1]), fill=color, width=6)
+        c.draw.ellipse((cx - 10, cy - 10, cx + 10, cy + 10), fill=SURFACE_2, outline=color, width=3)
+        if hot is not None:
+            c.text_center(cx, cy + 12, "%d%%" % round(100 * where), font("monob", 18), TEXT)
+
+    def _fox_scale(self, c, r, hot):
+        """The 7-segment heat scale (VERY COLD … HOLY MOLY!) with the within-level marker — 2x of
+        FoxHunt.scale, with boxes sized to the 14px names (fox_screen.scale_boxes is 7px-internal)."""
+        from quartermaster.ui.gfx import BG, HEAT, HEAT_DIM
+        from quartermaster.ui.fox_screen import LEVEL_NAMES
+        f = font("bold", 14)
+        x0, x1, gap = 12, self.size - 12, 4
+        widths = [c.text_width(n, f) for n in LEVEL_NAMES]
+        spare = (x1 - x0 - gap * (len(widths) - 1) - sum(widths)) / len(widths)
+        boxes, x = [], x0
+        for w in widths:
+            boxes.append((round(x), round(x + w + spare)))
+            x += w + spare + gap
+        sy, sh = self._FOX_SCALE_Y, self._FOX_SCALE_H
+        for i, (left, right) in enumerate(boxes):
+            lit = hot is not None and i <= hot
+            c.rect((left, sy, right, sy + sh), fill=HEAT[i] if lit else HEAT_DIM[i], radius=6)
+            if i == hot:
+                c.rect((left, sy, right, sy + sh), outline=TEXT, radius=6)
+            c.text_center((left + right) / 2, sy + 7, LEVEL_NAMES[i], f, BG if lit else HEAT[i])
+        if hot is not None:
+            left, right = boxes[hot]
+            x = left + (right - left) * r.get("within", 0.0)
+            c.draw.polygon([(x - 6, sy - 8), (x + 6, sy - 8), (x, sy - 2)], fill=TEXT)
+
+    def _fox_trace(self, c, r, hunt):
+        """The last-30 s signal trace (heat-coloured line over the step gridlines) — 2x of
+        FoxHunt.trace, with the lead-radio / scale footer line."""
+        from quartermaster.modes import foxhunt
+        from quartermaster.ui.gfx import FAINT, HEAT, LINE
+        from quartermaster.system.language import count_message
+        x0, y0, x1, y1 = self._FOX_TRACE
+        c.rect(self._FOX_TRACE, fill=SURFACE, radius=8)
+        steps = r.get("steps") or []
+        if steps:
+            low, high = steps[0] - 12.0, r.get("span", (0.0, steps[-1] + 8.0))[1]
+        else:
+            low, high = -100.0, -30.0
+
+        def y_of(v):
+            return y1 - 4 - (y1 - y0 - 8) * max(0.0, min(1.0, (v - low) / (high - low)))
+        for step in steps:
+            y = y_of(step)
+            if y < y0 + 22:
+                continue
+            for x in range(x0 + 8, x1 - 4, 12):
+                c.line((x, y, x + 4, y), fill=LINE)
+        now = r.get("now", 0.0)
+        points = [(t, v) for t, v in r.get("history", ()) if now - t <= 30.0]
+        for (t0, v0), (t1, v1) in zip(points, points[1:]):
+            xa = x0 + 4 + (x1 - x0 - 8) * (1 - (now - t0) / 30.0)
+            xb = x0 + 4 + (x1 - x0 - 8) * (1 - (now - t1) / 30.0)
+            tint = HEAT[foxhunt.level_for(v1, steps)] if steps else HEAT[3]
+            c.line((xa, y_of(v0), xb, y_of(v1)), fill=tint, width=2)
+        c.text((x0 + 10, y0 + 4), ui_message("LAST 30 s"), font("bold", 12), FAINT)
+        sources = r.get("sources", ())
+        lead = next((s for s in sources if s.get("lead")), None)
+        if lead is not None:
+            said = "%s  %.1f/s" % (lead["name"], lead["rate"])
+            others = len(sources) - 1
+            if others > 0:
+                said += "  +%d" % others
+            if r.get("trim"):
+                said = ui_message("scale %+d dB  %s") % (round(r["trim"]), said)
+        else:
+            said = count_message(len(hunt.radios()), "%d radio listening", "%d radios listening")
+        c.text_right(x1 - 10, y0 + 4, c.fit(said, 440, font("mono", 14)), font("mono", 14), MUTED)
 
     def finder(self, c, app, screen):
         """The recon Finder: walk towards a device by its signal. Reuses fox_meter() (C2). When the

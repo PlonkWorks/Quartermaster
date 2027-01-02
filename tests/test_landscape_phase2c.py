@@ -700,20 +700,46 @@ def test_restored_toast_banner_is_drawn_on_other_screens(tmp_path, drawn):
 # --------------------------------------------------------------------------- #
 
 class _Fox:
-    """A fox-hunt engine just real enough to render: only snapshot() is read by fox_hunt()."""
+    """A fox-hunt engine just real enough to render the faithful composite: snapshot() plus the
+    radios() the trace footer counts."""
     def __init__(self, reading):
         self._r = reading
-
 
     def snapshot(self):
         return self._r
 
+    def radios(self):
+        return [("wlan1", "monitor", 2.0, None)]
+
 
 def fox_reading(**kw):
     base = dict(state="live", level=3, smoothed=-55, trend=1, peak=-40,
-                history=[(0.0, -62), (1.0, -58), (2.0, -55)], now=3.0, within=0.5)
+                history=[(0.0, -62), (1.0, -58), (2.0, -55)], now=3.0, within=0.5,
+                steps=[-90, -82, -74, -66, -58, -50, -42], sources=[], moves=0, notes=(),
+                hot_spot=None, peak_fix=None, age=0, searching=False, lookalikes=0, trim=0.0)
     base.update(kw)
     return base
+
+
+def capture_texts(ui, app):
+    """Render, recording every string drawn via Canvas.text / text_center, to assert faithful content."""
+    import quartermaster.ui.gfx as gfx
+    seen, o_t, o_tc = [], gfx.Canvas.text, gfx.Canvas.text_center
+
+    def t(self, xy, text, *a, **k):
+        seen.append(str(text))
+        return o_t(self, xy, text, *a, **k)
+
+    def tc(self, x, y, text, *a, **k):
+        seen.append(str(text))
+        return o_tc(self, x, y, text, *a, **k)
+
+    gfx.Canvas.text, gfx.Canvas.text_center = t, tc
+    try:
+        ui.render(app)
+    finally:
+        gfx.Canvas.text, gfx.Canvas.text_center = o_t, o_tc
+    return seen
 
 
 def build_foxhunt(tmp_path, reading=None):
@@ -732,6 +758,17 @@ def build_foxhunt(tmp_path, reading=None):
 def test_foxhunt_path_and_reading(tmp_path):
     app, ui = build_foxhunt(tmp_path, reading=fox_reading(smoothed=-55))
     ui.render(app)
+    assert ui.last_path == "fox_hunt"
+
+
+def test_foxhunt_is_faithful_composite_not_meter(tmp_path):
+    # Spec §2: FoxHunt is a faithful 2x of the Cardputer render (heat word + 7-segment heat scale +
+    # gauge), NOT the simplified signal meter. The scale draws all seven LEVEL_NAMES every frame and
+    # the gauge draws a "%" readout; the meter draws neither. Pins the faithful layout.
+    app, ui = build_foxhunt(tmp_path, reading=fox_reading(level=6, smoothed=-17, within=0.9))
+    texts = capture_texts(ui, app)
+    assert "HOLY MOLY!" in texts and "VERY COLD" in texts and "WARMER" in texts   # the heat scale
+    assert any(s.endswith("%") for s in texts)                                     # the gauge readout
     assert ui.last_path == "fox_hunt"
 
 
