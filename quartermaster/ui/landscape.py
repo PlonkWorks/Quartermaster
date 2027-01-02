@@ -16,6 +16,11 @@ from quartermaster.ui.gfx import (AMBER, CYAN, FAINT, GOLD, GOLD_INK, GREEN, LIN
                                   H as PANEL_LOGICAL_H, W as PANEL_LOGICAL_W)
 from quartermaster.ui.keys import Key
 from quartermaster.ui.screens.base import WHITE
+# Core bespoke screens that the `screens` package does not re-export (top-level ui modules):
+from quartermaster.ui.fox_screen import FoxHunt, FoxMap
+from quartermaster.ui.recon_screens import DriveAlerts, Finder as ReconFinder, Recon
+from quartermaster.ui.screens.system_clock import SystemClock
+from quartermaster.ui.sky_screens import AircraftList, AircraftRoute, Captures
 
 
 class LandscapeUI:
@@ -376,6 +381,21 @@ class LandscapeUI:
             text, color = line or (ui_message("Choose Test to check the key works."), FAINT)
             c.text((self.edge, y + self.small.size + 4), text, self.small, color, width=self.size - 2 * self.edge)
 
+    def captures(self, c, app, screen):
+        """Saved local track/frame files, with the selected one's size + kind band (faithful to aircraft-captures.png)."""
+        entries = screen.entries()
+        if not entries:
+            self.empty_state(c, ui_message("No captures saved yet"),
+                             ui_message("Local track/frame files. U opens saved wardrive aircraft logs for upload."))
+            return
+        screen.clamp(len(entries), screen.VISIBLE)
+        band = self.row
+        self.rows(c, [screens.when(e["epoch"]) for e in entries], screen.index, bottom=self.bottom - band)
+        entry = entries[screen.index]
+        y = self.bottom - band + (band - self.small.size) // 2
+        c.text((self.edge, y), "%s  %s" % (screens.size_text(entry["size"]), screen.kinds(entry)),
+               self.small, GOLD, width=self.size - 2 * self.edge)
+
     # --- render dispatch ---------------------------------------------------
 
     def canvas(self):
@@ -485,6 +505,9 @@ class LandscapeUI:
         elif isinstance(screen, screens.Keys):
             self.keys(c, app, screen)
             self.last_path = "keys"
+        elif isinstance(screen, Captures):
+            self.captures(c, app, screen)
+            self.last_path = "captures"
         elif hasattr(screen, "square"):
             screen.square(self, c, app)     # reuse the screen's widget-pure body, unmodified
             self.last_path = "square"

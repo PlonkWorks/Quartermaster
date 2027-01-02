@@ -12,6 +12,7 @@ from quartermaster.ui.landscape import LandscapeUI
 from quartermaster.ui.screens.dialogs import TextInput
 from quartermaster.ui.screens.logs import Logs, LogDetail
 from quartermaster.ui.screens.uploads import Keys, PhoneSetup
+from quartermaster.ui.sky_screens import Captures
 from quartermaster.ui.whisplay import Gesture
 
 
@@ -129,3 +130,35 @@ def test_keys_tap_field_row_opens_text_input():
     tap_row(ui, app, 1)
     assert app.screen.index == 1
     assert len(app.pushed) == 1 and isinstance(app.pushed[0], TextInput)
+
+
+# --------------------------------------------------------------------------- #
+# Task A3: Captures
+# --------------------------------------------------------------------------- #
+
+class _FakeViewer:
+    folder = "/aircraft"
+
+
+def mk_capture(epoch, *, size=2048, track=True, frames=False):
+    return {"epoch": epoch, "size": size, "track": track, "frames": frames, "stem": "cap%d" % epoch}
+
+
+def build_captures():
+    return FakeApp(Captures(_FakeViewer())), LandscapeUI()
+
+
+def test_captures_renders_native_list_path(monkeypatch):
+    from quartermaster.aircraft import skyview
+    monkeypatch.setattr(skyview, "captures", lambda folder: [mk_capture(1), mk_capture(2)])
+    app, ui = build_captures()
+    ui.render(app)
+    assert ui.last_path == "captures"
+
+
+def test_captures_empty_shows_empty_state_not_crash(monkeypatch):
+    from quartermaster.aircraft import skyview
+    monkeypatch.setattr(skyview, "captures", lambda folder: [])
+    app, ui = build_captures()
+    ui.render(app)
+    assert ui.last_path == "captures"
